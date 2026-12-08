@@ -26,6 +26,10 @@ import { sanitizePublishableCopy } from '../../shared/domain/sanitize-publishabl
 import { AgencyNotificationEntity } from './infrastructure/typeorm/agency-notification.entity';
 import { isProductPublishWebhookConfigured } from '../product/domain/product-publish-integration.metadata.util';
 import { ProductPublishWebhookService } from '../product/product-publish-webhook.service';
+import {
+  ProductInstagramService,
+  type ConnectedInstagramSummary,
+} from '../product/product-instagram.service';
 
 interface InboxRow {
   id: string;
@@ -69,11 +73,16 @@ export class PublicationInboxService {
     private readonly notifications: Repository<AgencyNotificationEntity>,
     private readonly contentService: ContentService,
     private readonly publishWebhookService: ProductPublishWebhookService,
+    private readonly productInstagramService: ProductInstagramService,
   ) {}
 
   async getInbox(tenantId: string, productId?: string): Promise<PublicationInboxResponseDto> {
     const today = this.todayKey();
     const rows = await this.fetchInboxRows(tenantId, productId);
+    const instagramMap = await this.productInstagramService.getConnectedAccountsMap(
+      tenantId,
+      rows.map((row) => row.productId).filter((id): id is string => Boolean(id)),
+    );
 
     const pendingApproval: PublicationInboxItemDto[] = [];
     const readyToPublish: PublicationInboxItemDto[] = [];
@@ -81,7 +90,7 @@ export class PublicationInboxService {
     const rejected: PublicationInboxItemDto[] = [];
 
     for (const row of rows) {
-      const item = this.toInboxItem(row);
+      const item = this.toInboxItem(row, instagramMap);
       const isApproved = row.status === 'approved' && Boolean(row.signatureHash);
       const isRejected = row.status === 'rejected';
       const isPending =
@@ -404,10 +413,15 @@ export class PublicationInboxService {
     return qb.getRawMany<InboxRow>();
   }
 
-  private toInboxItem(row: InboxRow): PublicationInboxItemDto {
+  private toInboxItem(
+    row: InboxRow,
+    instagramMap: Map<string, ConnectedInstagramSummary>,
+  ): PublicationInboxItemDto {
     const rawBody = row.body ?? '';
     const body = sanitizePublishableCopy(rawBody);
     const assets = this.parseAssets(row.assets);
+    const connectedIg = row.productId ? instagramMap.get(row.productId) ?? null : null;
+    const isInstagramPlatform = (row.platform ?? '').trim().toLowerCase() === 'instagram';
     return {
       contentId: row.id,
       title: row.title,
@@ -441,6 +455,15 @@ export class PublicationInboxService {
           : new Date(row.publishedAt).toISOString()
         : null,
       canPublishWithN8n: isProductPublishWebhookConfigured(this.parseProductMetadata(row.productMetadata)),
+      canPublishToInstagram: Boolean(connectedIg) && isInstagramPlatform,
+      instagramAccount:
+        connectedIg && isInstagramPlatform
+          ? {
+              username: connectedIg.username,
+              name: connectedIg.name,
+              profilePictureUrl: connectedIg.profilePictureUrl,
+            }
+          : null,
       createdAt:
         row.createdAt instanceof Date
           ? row.createdAt.toISOString()

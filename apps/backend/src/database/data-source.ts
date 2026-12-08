@@ -34,6 +34,7 @@ import { SecurityEventEntity } from '../modules/security/infrastructure/typeorm/
 import { ImpersonationLogEntity } from '../modules/superadmin/infrastructure/typeorm/impersonation-log.entity';
 import { ProductEntity } from '../modules/product/infrastructure/typeorm/product.entity';
 import { ProductMediaKitItemEntity } from '../modules/product/infrastructure/typeorm/product-media-kit-item.entity';
+import { ProductInstagramAccountEntity } from '../modules/product/infrastructure/typeorm/product-instagram-account.entity';
 import { TenantEntity } from '../modules/tenant/infrastructure/typeorm/tenant.entity';
 import { UserEntity } from '../shared/infrastructure/typeorm/user.entity';
 import {
@@ -64,6 +65,7 @@ export default new DataSource({
     CampaignEntity,
     ProductEntity,
     ProductMediaKitItemEntity,
+    ProductInstagramAccountEntity,
     BudgetEntity,
     AudienceEntity,
     CampaignStrategyAssignmentEntity,

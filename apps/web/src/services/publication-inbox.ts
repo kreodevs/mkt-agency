@@ -168,6 +168,24 @@ export function publishInboxContentWithN8n(contentId: string): Promise<{
   return apiFetch(`/publication-inbox/publish/${contentId}`, { method: 'POST' });
 }
 
+export interface PublishToInstagramResult {
+  contentId: string;
+  externalPostId: string;
+  permalink: string | null;
+  publishedAt: string;
+  username: string | null;
+  mediaFormat: 'feed_image' | 'carousel' | 'story' | 'reel';
+}
+
+export function publishInboxContentToInstagram(
+  contentId: string,
+): Promise<PublishToInstagramResult> {
+  return apiFetch<PublishToInstagramResult>(
+    `/publication-inbox/publish-instagram/${contentId}`,
+    { method: 'POST' },
+  );
+}
+
 export function markContentPublished(
   contentId: string,
   externalPostId?: string,

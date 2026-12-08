@@ -43,6 +43,12 @@ export class PublicationInboxItemDto {
   assets!: unknown[];
   publishedAt!: string | null;
   canPublishWithN8n!: boolean;
+  canPublishToInstagram!: boolean;
+  instagramAccount!: {
+    username: string | null;
+    name: string | null;
+    profilePictureUrl: string | null;
+  } | null;
   createdAt!: string;
   updatedAt!: string;
 }

@@ -14,6 +14,7 @@ import { ProductPageSkeleton } from '@/components/molecules/PageSkeleton';
 import { toast } from '@/components/molecules/Sonner';
 import { ProductLogoPanel } from '@/components/products/ProductLogoPanel';
 import { ProductBrandVisualKitPanel } from '@/components/products/ProductBrandVisualKitPanel';
+import { ProductInstagramPanel } from '@/components/products/ProductInstagramPanel';
 import { ProductPublishIntegrationPanel } from '@/components/products/ProductPublishIntegrationPanel';
 import { ProductAppCapturePanel } from '@/components/products/ProductAppCapturePanel';
 import { useOperatingProfile } from '@/hooks/useOperatingProfile';
@@ -65,14 +66,35 @@ export default function ProductDetailPage() {
   }, [productQuery.data]);
 
   useEffect(() => {
-    if (location.hash !== '#publicacion-n8n' || productQuery.isLoading) return;
-    const el = document.getElementById('publicacion-n8n');
+    const hashTarget =
+      location.hash === '#publicacion-n8n'
+        ? 'publicacion-n8n'
+        : location.hash === '#instagram'
+          ? 'instagram'
+          : null;
+    if (!hashTarget || productQuery.isLoading) return;
+    const el = document.getElementById(hashTarget);
     if (!el) return;
     const timer = window.setTimeout(() => {
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 100);
     return () => window.clearTimeout(timer);
   }, [location.hash, productQuery.isLoading, productQuery.data]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const igStatus = params.get('instagram');
+    if (!igStatus) return;
+    if (igStatus === 'connected') {
+      toast.success('Cuenta de Instagram conectada correctamente');
+      void queryClient.invalidateQueries({ queryKey: ['product-instagram', id] });
+      void queryClient.invalidateQueries({ queryKey: ['publication-inbox'] });
+    } else if (igStatus === 'error') {
+      const reason = params.get('reason') || 'No se pudo completar la autorización con Instagram';
+      toast.error(reason);
+    }
+    navigate(`/products/${id}${location.hash || '#instagram'}`, { replace: true });
+  }, [id, location.hash, location.search, navigate, queryClient]);
 
   const saveMutation = useMutation({
     mutationFn: (payload: UpdateProductPayload) => updateProduct(id, payload),
@@ -195,6 +217,10 @@ export default function ProductDetailPage() {
 
       <div id="brand-visual-kit" className="mb-[var(--spacing-lg)] scroll-mt-6">
         <ProductBrandVisualKitPanel productId={id} />
+      </div>
+
+      <div id="instagram" className="mb-[var(--spacing-lg)] scroll-mt-6">
+        <ProductInstagramPanel productId={id} />
       </div>
 
       {!sohoMode && (

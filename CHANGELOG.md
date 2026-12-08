@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-08
+
+### Added
+
+- **Conexión de cuenta de Instagram por producto (Instagram API with Instagram Login)**:
+  - Migración `1740000000050-CreateProductInstagramAccounts` y entidad `ProductInstagramAccountEntity` con restricción única `(tenant_id, product_id)` (1 cuenta de Instagram por producto).
+  - Cifrado en reposo AES-256-GCM (`secret-cipher.util.ts`) para `app_secret` y `access_token`, además de parámetro `state` OAuth firmado con HMAC-SHA256.
+  - Endpoints por producto en `ProductInstagramController`: configuración de credenciales de Meta/Instagram App (`PATCH /products/:id/instagram/app-config`), inicio y callback OAuth (`POST /products/:id/instagram/oauth/start`, `GET /products/instagram/oauth/callback`), conexión manual con Access Token para pruebas (`POST /products/:id/instagram/manual-connect`), renovación de token de 60 días (`POST /products/:id/instagram/refresh-token`) y desconexión (`DELETE /products/:id/instagram`).
+  - Panel `ProductInstagramPanel.tsx` en `ProductDetailPage.tsx` (disponible en modo SOHO y Growth) con estado de conexión, perfil `@username`, Redirect URI copiable y opción de token manual.
+- **Publicación directa en Instagram con aprobación humana**:
+  - Servicio `ProductInstagramPublishService` y endpoint `POST /api/v1/publication-inbox/publish-instagram/:contentId` con soporte para **Feed (imagen única)**, **Carrusel (hasta 10 slides)**, **Story (9:16)** y **Reel / Video**, usando URLs públicas firmadas vía `AssetService.getExternalFileUrl` (compatible con Dokploy sin exponer MinIO).
+  - Botón **Publicar** en `InboxArtPublishBar.tsx` y diálogo de confirmación humana `InboxInstagramPublishDialog.tsx` mostrando la cuenta destino (`@username`), formato, vista previa visual y caption antes de publicar en vivo.
+  - Soporte en `docker-compose.dokploy.yml` y `.env.example` para `FRONTEND_PUBLIC_URL` e `INSTAGRAM_TOKEN_ENCRYPTION_KEY`.
+
 ## [0.5.0] — 2026-12-07
 
 ### Added

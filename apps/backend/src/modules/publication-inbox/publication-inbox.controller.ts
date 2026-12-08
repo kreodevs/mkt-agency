@@ -38,6 +38,8 @@ import {
 import {
   DispatchPublishWebhookResponseDto,
 } from '../product/dto/product-publish-webhook.dto';
+import { PublishInstagramContentResponseDto } from '../product/dto/product-instagram.dto';
+import { ProductInstagramPublishService } from '../product/product-instagram-publish.service';
 import { ProductPublishWebhookService } from '../product/product-publish-webhook.service';
 import { CommunityManagerService } from '../community-manager/community-manager.service';
 import { CopilotService } from './copilot.service';
@@ -53,6 +55,7 @@ export class PublicationInboxController {
     private readonly communityManager: CommunityManagerService,
     private readonly prepareWeekWorker: CopilotPrepareWeekWorkerService,
     private readonly publishWebhookService: ProductPublishWebhookService,
+    private readonly instagramPublishService: ProductInstagramPublishService,
   ) {}
 
   @Get()
@@ -206,6 +209,14 @@ export class PublicationInboxController {
       contentId,
       'content.manual_publish',
     );
+  }
+
+  @Post('publish-instagram/:contentId')
+  publishToInstagram(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('contentId', ParseUUIDPipe) contentId: string,
+  ): Promise<PublishInstagramContentResponseDto> {
+    return this.instagramPublishService.publishContent(user.tenantId!, contentId);
   }
 
   @Post('request-changes/:contentId')

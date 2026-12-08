@@ -1,0 +1,431 @@
+import { FormEvent, useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  CheckCircle2,
+  Copy,
+  ExternalLink,
+  Instagram,
+  KeyRound,
+  RefreshCw,
+  Unlink,
+  AlertTriangle,
+} from 'lucide-react';
+import { Button } from '@/components/atoms/Button';
+import { InputText } from '@/components/atoms/InputText';
+import { StatusPill } from '@/components/atoms/StatusPill';
+import { Card } from '@/components/molecules/Card';
+import { toast } from '@/components/molecules/Sonner';
+import { ApiError } from '@/services/api';
+import {
+  connectProductInstagramManual,
+  disconnectProductInstagram,
+  getProductInstagramStatus,
+  refreshProductInstagramToken,
+  startProductInstagramOAuth,
+  updateProductInstagramAppConfig,
+} from '@/services/products';
+
+interface ProductInstagramPanelProps {
+  productId: string;
+}
+
+function formatDate(iso: string | null): string {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleDateString('es-MX', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+export function ProductInstagramPanel({ productId }: ProductInstagramPanelProps) {
+  const queryClient = useQueryClient();
+
+  const statusQuery = useQuery({
+    queryKey: ['product-instagram', productId],
+    queryFn: () => getProductInstagramStatus(productId),
+    enabled: Boolean(productId),
+  });
+
+  const [appId, setAppId] = useState('');
+  const [appSecret, setAppSecret] = useState('');
+  const [showManualForm, setShowManualForm] = useState(false);
+  const [manualToken, setManualToken] = useState('');
+  const [manualIgUserId, setManualIgUserId] = useState('');
+
+  useEffect(() => {
+    const data = statusQuery.data;
+    if (!data) return;
+    setAppId(data.appId ?? '');
+  }, [statusQuery.data]);
+
+  const invalidate = () => {
+    void queryClient.invalidateQueries({ queryKey: ['product-instagram', productId] });
+    void queryClient.invalidateQueries({ queryKey: ['publication-inbox'] });
+  };
+
+  const saveAppConfigMutation = useMutation({
+    mutationFn: () =>
+      updateProductInstagramAppConfig(productId, {
+        appId: appId.trim(),
+        ...(appSecret.trim() ? { appSecret: appSecret.trim() } : {}),
+      }),
+    onSuccess: () => {
+      setAppSecret('');
+      invalidate();
+      toast.success('Credenciales de Instagram App guardadas');
+    },
+    onError: (error) => {
+      toast.error(
+        error instanceof ApiError ? error.message : 'No se pudieron guardar las credenciales',
+      );
+    },
+  });
+
+  const startOAuthMutation = useMutation({
+    mutationFn: () => startProductInstagramOAuth(productId),
+    onSuccess: ({ authorizeUrl }) => {
+      window.location.assign(authorizeUrl);
+    },
+    onError: (error) => {
+      toast.error(
+        error instanceof ApiError
+          ? error.message
+          : 'No se pudo iniciar la conexión con Instagram',
+      );
+    },
+  });
+
+  const manualConnectMutation = useMutation({
+    mutationFn: () =>
+      connectProductInstagramManual(productId, {
+        accessToken: manualToken.trim(),
+        ...(manualIgUserId.trim() ? { igUserId: manualIgUserId.trim() } : {}),
+      }),
+    onSuccess: (data) => {
+      setManualToken('');
+      setManualIgUserId('');
+      setShowManualForm(false);
+      invalidate();
+      toast.success(
+        data.username
+          ? `Cuenta @${data.username} conectada correctamente`
+          : 'Cuenta de Instagram conectada correctamente',
+      );
+    },
+    onError: (error) => {
+      toast.error(
+        error instanceof ApiError ? error.message : 'No se pudo conectar el token manual',
+      );
+    },
+  });
+
+  const refreshTokenMutation = useMutation({
+    mutationFn: () => refreshProductInstagramToken(productId),
+    onSuccess: () => {
+      invalidate();
+      toast.success('Token de Instagram renovado por 60 días');
+    },
+    onError: (error) => {
+      toast.error(error instanceof ApiError ? error.message : 'No se pudo renovar el token');
+    },
+  });
+
+  const disconnectMutation = useMutation({
+    mutationFn: () => disconnectProductInstagram(productId, false),
+    onSuccess: () => {
+      invalidate();
+      toast.message('Cuenta de Instagram desconectada');
+    },
+    onError: (error) => {
+      toast.error(error instanceof ApiError ? error.message : 'No se pudo desconectar');
+    },
+  });
+
+  const data = statusQuery.data;
+
+  const onSaveAppConfig = (event: FormEvent) => {
+    event.preventDefault();
+    if (!appId.trim()) {
+      toast.error('Ingresa el Instagram App ID');
+      return;
+    }
+    if (!data?.hasAppSecret && !appSecret.trim()) {
+      toast.error('Ingresa el Instagram App Secret');
+      return;
+    }
+    saveAppConfigMutation.mutate();
+  };
+
+  const onConnectManual = (event: FormEvent) => {
+    event.preventDefault();
+    if (!manualToken.trim()) {
+      toast.error('Ingresa un Access Token válido de Instagram');
+      return;
+    }
+    manualConnectMutation.mutate();
+  };
+
+  const copyRedirectUri = () => {
+    if (!data?.redirectUri) return;
+    void navigator.clipboard.writeText(data.redirectUri);
+    toast.success('Redirect URI copiada al portapapeles');
+  };
+
+  const statusPill = () => {
+    if (!data) return null;
+    if (data.connected) {
+      return (
+        <StatusPill status="success" size="sm">
+          Conectada
+        </StatusPill>
+      );
+    }
+    if (data.status === 'token_expired') {
+      return (
+        <StatusPill status="warning" size="sm">
+          Token expirado
+        </StatusPill>
+      );
+    }
+    if (data.status === 'error') {
+      return (
+        <StatusPill status="error" size="sm">
+          Error de conexión
+        </StatusPill>
+      );
+    }
+    return (
+      <StatusPill status="neutral" size="sm">
+        Sin conectar
+      </StatusPill>
+    );
+  };
+
+  return (
+    <Card title="Instagram del producto">
+      <div className="space-y-5">
+        <p className="text-xs text-[var(--foreground-muted)]">
+          Conecta la cuenta profesional (Business o Creator) de Instagram para este producto y
+          publica piezas aprobadas con un clic desde la bandeja.
+        </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Instagram className="h-5 w-5 text-[var(--primary)]" />
+            <span className="text-sm font-medium text-[var(--foreground)]">
+              Instagram API with Instagram Login
+            </span>
+            {statusPill()}
+          </div>
+          {data?.connected && (
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                loading={refreshTokenMutation.isPending}
+                onClick={() => refreshTokenMutation.mutate()}
+                className="gap-1.5"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Renovar token
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                loading={disconnectMutation.isPending}
+                onClick={() => disconnectMutation.mutate()}
+                className="gap-1.5"
+              >
+                <Unlink className="h-3.5 w-3.5" />
+                Desconectar
+              </Button>
+            </div>
+          )}
+        </div>
+
+        {data?.connected && (
+          <div className="flex flex-wrap items-center gap-4 rounded-[var(--radius-md)] border border-[var(--success)]/30 bg-[var(--success)]/5 p-4">
+            {data.profilePictureUrl ? (
+              <img
+                src={data.profilePictureUrl}
+                alt={data.username ?? 'Instagram'}
+                className="h-12 w-12 rounded-full border border-[var(--border)] object-cover"
+              />
+            ) : (
+              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--primary)]/10 text-[var(--primary)]">
+                <Instagram className="h-6 w-6" />
+              </div>
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 text-[var(--success)]" />
+                <span className="font-semibold text-[var(--foreground)]">
+                  {data.username ? `@${data.username}` : data.igUserId}
+                </span>
+                {data.accountType && (
+                  <span className="rounded bg-[var(--surface-muted)] px-1.5 py-0.5 text-[11px] uppercase text-[var(--foreground-muted)]">
+                    {data.accountType}
+                  </span>
+                )}
+                <span className="rounded bg-[var(--surface-muted)] px-1.5 py-0.5 text-[11px] text-[var(--foreground-muted)]">
+                  {data.connectionMode === 'manual' ? 'Token manual' : 'OAuth'}
+                </span>
+              </div>
+              {data.name && (
+                <p className="text-xs text-[var(--foreground-muted)]">{data.name}</p>
+              )}
+              <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--foreground-muted)]">
+                <span>Conectada: {formatDate(data.connectedAt)}</span>
+                <span>Expira: {formatDate(data.tokenExpiresAt)}</span>
+                <span>Última publicación: {formatDate(data.lastPublishedAt)}</span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {data?.lastError && (
+          <div className="flex items-start gap-2 rounded-[var(--radius-md)] border border-[var(--danger)]/30 bg-[var(--danger)]/5 p-3 text-xs text-[var(--danger)]">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>Último error: {data.lastError}</span>
+          </div>
+        )}
+
+        {/* Per-product Meta/Instagram App credentials */}
+        <form
+          onSubmit={onSaveAppConfig}
+          className="space-y-4 rounded-[var(--radius-md)] border border-[var(--border)] p-4"
+        >
+          <div>
+            <h4 className="text-sm font-semibold text-[var(--foreground)]">
+              1. Credenciales de Instagram App (por producto)
+            </h4>
+            <p className="mt-0.5 text-xs text-[var(--foreground-muted)]">
+              En Meta for Developers → Instagram → API setup with Instagram login, obtén tu
+              Instagram App ID y App Secret y agrega la Redirect URI de abajo.
+            </p>
+          </div>
+
+          {data?.redirectUri && (
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-[var(--foreground)]">
+                OAuth Redirect URI (copiar en Meta Developers)
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  readOnly
+                  value={data.redirectUri}
+                  className="w-full rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-muted)] px-3 py-2 font-mono text-xs text-[var(--foreground)]"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={copyRedirectUri}
+                  className="shrink-0 gap-1.5"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  Copiar
+                </Button>
+              </div>
+            </div>
+          )}
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <InputText
+              label="Instagram App ID"
+              placeholder="Ej. 123456789012345"
+              value={appId}
+              onChange={(e) => setAppId(e.target.value)}
+            />
+            <InputText
+              label={
+                data?.hasAppSecret
+                  ? 'Instagram App Secret (guardado — deja vacío para conservar)'
+                  : 'Instagram App Secret'
+              }
+              type="password"
+              placeholder={data?.hasAppSecret ? '••••••••••••••••' : 'App Secret de Instagram'}
+              value={appSecret}
+              onChange={(e) => setAppSecret(e.target.value)}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="submit" size="sm" variant="outline" loading={saveAppConfigMutation.isPending}>
+              Guardar credenciales
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={!data?.appConfigured}
+              loading={startOAuthMutation.isPending}
+              onClick={() => startOAuthMutation.mutate()}
+              className="gap-1.5"
+            >
+              <ExternalLink className="h-4 w-4" />
+              {data?.connected ? 'Reconectar con Instagram' : 'Conectar con Instagram'}
+            </Button>
+          </div>
+        </form>
+
+        {/* Manual token fallback for testing / dev */}
+        <div className="rounded-[var(--radius-md)] border border-dashed border-[var(--border)] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <KeyRound className="h-4 w-4 text-[var(--foreground-muted)]" />
+              <span className="text-xs font-medium text-[var(--foreground)]">
+                Conexión manual con Access Token (pruebas / desarrollo)
+              </span>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => setShowManualForm((prev) => !prev)}
+            >
+              {showManualForm ? 'Ocultar' : 'Usar token manual'}
+            </Button>
+          </div>
+
+          {showManualForm && (
+            <form onSubmit={onConnectManual} className="mt-3 space-y-3">
+              <p className="text-xs text-[var(--foreground-muted)]">
+                Puedes generar un token de prueba directamente desde el panel de Meta Developers
+                (Instagram API with Instagram Login → Generate Token). El sistema validará la cuenta
+                en vivo antes de guardarlo cifrado.
+              </p>
+              <InputText
+                label="Instagram Access Token"
+                type="password"
+                placeholder="IGAA..."
+                value={manualToken}
+                onChange={(e) => setManualToken(e.target.value)}
+                required
+              />
+              <InputText
+                label="Instagram User ID (opcional — se detecta automáticamente)"
+                placeholder="Ej. 17841400000000000"
+                value={manualIgUserId}
+                onChange={(e) => setManualIgUserId(e.target.value)}
+              />
+              <Button
+                type="submit"
+                size="sm"
+                loading={manualConnectMutation.isPending}
+              >
+                Validar y conectar cuenta
+              </Button>
+            </form>
+          )}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+export default ProductInstagramPanel;

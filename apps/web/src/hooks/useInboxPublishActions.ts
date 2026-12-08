@@ -1,6 +1,10 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from '@/components/molecules/Sonner';
-import { markContentPublished, publishInboxContentWithN8n } from '@/services/publication-inbox';
+import {
+  markContentPublished,
+  publishInboxContentToInstagram,
+  publishInboxContentWithN8n,
+} from '@/services/publication-inbox';
 import { ApiError } from '@/services/api';
 import type { PublicationInboxItem } from '@/types/publication-inbox';
 
@@ -13,6 +17,22 @@ export function useInboxPublishActions(item: PublicationInboxItem) {
     void queryClient.invalidateQueries({ queryKey: ['calendar-day'] });
     void queryClient.invalidateQueries({ queryKey: ['content', item.contentId] });
   };
+
+  const publishInstagramMutation = useMutation({
+    mutationFn: () => publishInboxContentToInstagram(item.contentId),
+    onSuccess: (result) => {
+      invalidate();
+      const handle = result.username ? `@${result.username}` : 'Instagram';
+      toast.success(`Publicado en ${handle}`);
+    },
+    onError: (error) => {
+      toast.error(
+        error instanceof ApiError
+          ? error.message
+          : 'No se pudo publicar en Instagram',
+      );
+    },
+  });
 
   const publishN8nMutation = useMutation({
     mutationFn: () => publishInboxContentWithN8n(item.contentId),
@@ -41,14 +61,20 @@ export function useInboxPublishActions(item: PublicationInboxItem) {
 
   const isApproved = Boolean(item.signatureHash);
   const isPublished = Boolean(item.publishedAt);
+  const isInstagram = (item.platform ?? '').trim().toLowerCase() === 'instagram';
+  const canPublishToInstagram =
+    Boolean(item.canPublishToInstagram) && isInstagram && isApproved && !isPublished;
   const canPublishWithN8n = Boolean(item.canPublishWithN8n) && isApproved && !isPublished;
   const canMarkPublishedManually = isApproved && !isPublished;
 
   return {
+    publishInstagramMutation,
     publishN8nMutation,
     markPublishedMutation,
+    canPublishToInstagram,
     canPublishWithN8n,
     canMarkPublishedManually,
+    isInstagram,
     isPublished,
     isApproved,
   };

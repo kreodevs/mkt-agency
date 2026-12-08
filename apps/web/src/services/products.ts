@@ -23,6 +23,10 @@ import type {
   ProductAppCaptureRunResult,
   BrandVisualKit,
   UpdateBrandVisualKitPayload,
+  ProductInstagramStatus,
+  UpdateProductInstagramAppConfigPayload,
+  ConnectProductInstagramManualPayload,
+  StartInstagramOAuthResponse,
 } from '@/types/product';
 
 function buildQuery(params: Record<string, string | number | undefined>): string {
@@ -301,5 +305,57 @@ export async function updateProductBrandVisualKit(
   return apiFetch<BrandVisualKit>(`/products/${productId}/brand-visual-kit`, {
     method: 'PATCH',
     body: JSON.stringify(payload),
+  });
+}
+
+export async function getProductInstagramStatus(
+  productId: string,
+): Promise<ProductInstagramStatus> {
+  return apiFetch<ProductInstagramStatus>(`/products/${productId}/instagram`);
+}
+
+export async function updateProductInstagramAppConfig(
+  productId: string,
+  payload: UpdateProductInstagramAppConfigPayload,
+): Promise<ProductInstagramStatus> {
+  return apiFetch<ProductInstagramStatus>(`/products/${productId}/instagram/app-config`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function startProductInstagramOAuth(
+  productId: string,
+): Promise<StartInstagramOAuthResponse> {
+  return apiFetch<StartInstagramOAuthResponse>(`/products/${productId}/instagram/oauth/start`, {
+    method: 'POST',
+  });
+}
+
+export async function connectProductInstagramManual(
+  productId: string,
+  payload: ConnectProductInstagramManualPayload,
+): Promise<ProductInstagramStatus> {
+  return apiFetch<ProductInstagramStatus>(`/products/${productId}/instagram/manual-connect`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function refreshProductInstagramToken(
+  productId: string,
+): Promise<ProductInstagramStatus> {
+  return apiFetch<ProductInstagramStatus>(`/products/${productId}/instagram/refresh-token`, {
+    method: 'POST',
+  });
+}
+
+export async function disconnectProductInstagram(
+  productId: string,
+  clearAppConfig = false,
+): Promise<ProductInstagramStatus> {
+  const query = clearAppConfig ? '?clearAppConfig=true' : '';
+  return apiFetch<ProductInstagramStatus>(`/products/${productId}/instagram${query}`, {
+    method: 'DELETE',
   });
 }

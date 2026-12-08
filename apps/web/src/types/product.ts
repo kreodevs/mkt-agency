@@ -291,3 +291,42 @@ export interface UpdateBrandVisualKitPayload {
   fontFamily?: string | null;
 }
 
+export type InstagramConnectionMode = 'oauth' | 'manual';
+export type InstagramAccountStatus = 'disconnected' | 'connected' | 'token_expired' | 'error';
+
+export interface ProductInstagramStatus {
+  productId: string;
+  connected: boolean;
+  status: InstagramAccountStatus;
+  connectionMode: InstagramConnectionMode;
+  appId: string | null;
+  hasAppSecret: boolean;
+  appConfigured: boolean;
+  redirectUri: string;
+  igUserId: string | null;
+  username: string | null;
+  name: string | null;
+  accountType: string | null;
+  profilePictureUrl: string | null;
+  scopes: string[];
+  tokenExpiresAt: string | null;
+  connectedAt: string | null;
+  lastPublishedAt: string | null;
+  lastError: string | null;
+}
+
+export interface UpdateProductInstagramAppConfigPayload {
+  appId: string;
+  appSecret?: string;
+}
+
+export interface ConnectProductInstagramManualPayload {
+  accessToken: string;
+  igUserId?: string;
+}
+
+export interface StartInstagramOAuthResponse {
+  authorizeUrl: string;
+  redirectUri: string;
+}
+

@@ -9,9 +9,16 @@ import { AssetEntity } from '../assets/infrastructure/typeorm/asset.entity';
 import { KnowledgeModule } from '../knowledge/knowledge.module';
 import { ProductEntity } from './infrastructure/typeorm/product.entity';
 import { ProductMediaKitItemEntity } from './infrastructure/typeorm/product-media-kit-item.entity';
+import { ProductInstagramAccountEntity } from './infrastructure/typeorm/product-instagram-account.entity';
 import { ContentEntity } from '../content/infrastructure/typeorm/content.entity';
 import { ContentVersionEntity } from '../content/infrastructure/typeorm/content-version.entity';
 import { ProductController } from './product.controller';
+import {
+  ProductInstagramController,
+  ProductInstagramOAuthCallbackController,
+} from './product-instagram.controller';
+import { ProductInstagramService } from './product-instagram.service';
+import { ProductInstagramPublishService } from './product-instagram-publish.service';
 import { ProductLogoService } from './product-logo.service';
 import { ProductMediaKitService } from './product-media-kit.service';
 import { ProductPublishIntegrationService } from './product-publish-integration.service';
@@ -37,18 +44,26 @@ const MAX_MEDIA_KIT_FILE_SIZE = 52_428_800;
     TypeOrmModule.forFeature([
       ProductEntity,
       ProductMediaKitItemEntity,
+      ProductInstagramAccountEntity,
       AssetEntity,
       ContentEntity,
       ContentVersionEntity,
     ]),
   ],
-  controllers: [ProductController, ProductPublishWebhookController],
+  controllers: [
+    ProductInstagramOAuthCallbackController,
+    ProductInstagramController,
+    ProductController,
+    ProductPublishWebhookController,
+  ],
   providers: [
     ProductService,
     ProductLogoService,
     ProductMediaKitService,
     ProductPublishIntegrationService,
     ProductPublishWebhookService,
+    ProductInstagramService,
+    ProductInstagramPublishService,
     AppScreenshotCaptureService,
     ProductAppCaptureService,
   ],
@@ -58,6 +73,8 @@ const MAX_MEDIA_KIT_FILE_SIZE = 52_428_800;
     ProductMediaKitService,
     ProductPublishIntegrationService,
     ProductPublishWebhookService,
+    ProductInstagramService,
+    ProductInstagramPublishService,
     ProductAppCaptureService,
   ],
 })
