@@ -86,33 +86,22 @@ export async function compositeVisualTextOverlay(
     ? normalizeBrandFontFamily(input.brandKit.fontFamily)
     : 'Helvetica Neue, Arial, sans-serif';
 
-  const primaryColor = input.brandKit?.primaryColor || '#0ea5e9';
-  const accentColor = input.brandKit?.accentColor || primaryColor;
-  const ctaBtnColor = accentColor;
-  const ctaTextColor = isLightColor(ctaBtnColor) ? '#0f172a' : '#ffffff';
-
   const padding = Math.max(32, Math.round(width * 0.055));
   const headlineSize = Math.max(30, Math.round(width * 0.048));
   const sublineSize = Math.max(18, Math.round(headlineSize * 0.52));
-  const ctaSize = Math.max(16, Math.round(headlineSize * 0.44));
 
   const headlineLines = wrapLines(headline, 24, 3);
   const subline = input.subline?.trim();
   const sublineLines = subline ? wrapLines(subline, 36, 2) : [];
-  const cta = input.cta?.trim();
 
-  // Calculate overlay dimensions (scrim covers bottom portion where text sits)
+  // Calculate overlay dimensions (scrim covers bottom portion where text sits; no fake CTA buttons on social images)
   const lineGap = Math.round(headlineSize * 0.22);
   const headlineHeight = headlineLines.length * (headlineSize + lineGap);
   const sublineGap = sublineLines.length ? Math.round(sublineSize * 0.3) : 0;
   const sublineHeight = sublineLines.length * (sublineSize + sublineGap);
-  const ctaHeight = cta ? 52 : 0;
-  const ctaMarginTop = cta ? 22 : 0;
 
   const contentTotalHeight =
-    headlineHeight +
-    (sublineLines.length ? 16 + sublineHeight : 0) +
-    (cta ? ctaMarginTop + ctaHeight : 0);
+    headlineHeight + (sublineLines.length ? 16 + sublineHeight : 0);
 
   const scrimHeight = Math.min(
     Math.round(height * 0.48),
@@ -145,24 +134,8 @@ export async function compositeVisualTextOverlay(
     currentY += sublineLines.length * (sublineSize + sublineGap);
   }
 
-  // Build CTA pill button
-  let ctaSvg = '';
-  if (cta) {
-    const ctaY = height - padding - ctaHeight;
-    const ctaApproxWidth = Math.min(
-      width - padding * 2,
-      Math.max(180, Math.round(cta.length * (ctaSize * 0.68) + 48)),
-    );
-    const ctaTextX = padding + Math.round(ctaApproxWidth / 2);
-    const ctaTextY = ctaY + Math.round(ctaHeight / 2) + Math.round(ctaSize * 0.35);
-
-    ctaSvg = `
-      <g>
-        <rect x="${padding}" y="${ctaY}" width="${ctaApproxWidth}" height="${ctaHeight}" rx="${Math.round(ctaHeight / 2)}" fill="${escapeXml(ctaBtnColor)}" />
-        <text x="${ctaTextX}" y="${ctaTextY}" text-anchor="middle" fill="${ctaTextColor}" ${svgFontFamily(fontStack)} font-size="${ctaSize}" font-weight="700" letter-spacing="0.3">${escapeXml(cta)}</text>
-      </g>
-    `;
-  }
+  // Social media images are non-clickable; CTA lives in the post caption, not as a painted pill button.
+  const ctaSvg = '';
 
   const svgOverlay = `
     <svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">

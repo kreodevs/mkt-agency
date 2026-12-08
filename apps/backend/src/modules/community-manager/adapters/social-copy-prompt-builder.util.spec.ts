@@ -37,5 +37,7 @@ describe('social-copy-prompt-builder', () => {
     expect(userPrompt).toContain('PAS (Problema → Agitación → Solución)');
     expect(userPrompt).toContain('BAB (Antes → Después → Puente)');
     expect(userPrompt).toContain('OPTIMIZACIÓN ALGORÍTMICA 2026 (SEO Semántico)');
+    expect(userPrompt).toContain('PROHIBIDO incluir tarjetas de precios');
+    expect(userPrompt).not.toContain('Proceso & Pricing');
   });
 });

@@ -22,6 +22,17 @@ export interface BrandedImagePromptInput {
   allowNativeText?: boolean;
 }
 
+/** Split explicit checklist/bullet sublines (separated by •, |, ✓, ✔, or newlines). */
+function parseExplicitSublineItems(subline: string): string[] {
+  if (!/[•|✓✔\n]/.test(subline)) {
+    return [subline.trim()].filter(Boolean);
+  }
+  return subline
+    .split(/[•|✓✔\n]+/)
+    .map((part) => part.replace(/^[-*–—\s]+/, '').trim())
+    .filter(Boolean);
+}
+
 /** Remove renderable brand name tokens when the official logo is composited afterwards. */
 export function sanitizeVisualPromptForLogoOverlay(
   prompt: string,
@@ -45,7 +56,6 @@ export function buildBrandedImagePrompt(input: BrandedImagePromptInput): string 
 
   const headline = input.visualHeadline?.trim();
   const subline = input.visualSubline?.trim();
-  const cta = input.visualCta?.trim();
   const isMarketingCreative = Boolean(headline || input.allowNativeText);
 
   const rawScene =
@@ -71,35 +81,40 @@ export function buildBrandedImagePrompt(input: BrandedImagePromptInput): string 
     }
 
     if (subline) {
-      parts.push(
-        `CATEGORY & FEATURE CHECKLIST: Prominently render the secondary category text and feature highlights in Spanish: "${subline}". Render the category title in vibrant brand accent color (e.g. pink / magenta) and format each benefit item with a distinct circular checkmark icon "✓".`,
-      );
+      const sublineItems = parseExplicitSublineItems(subline);
+      if (sublineItems.length >= 2) {
+        const formattedItems =
+          sublineItems.length >= 3
+            ? [
+                `category line "${sublineItems[0]}" in vibrant brand accent color`,
+                ...sublineItems.slice(1).map((item) => `circular checkmark "✓" with exact text "${item}"`),
+              ].join('; ')
+            : sublineItems
+                .map((item) => `circular checkmark "✓" with exact text "${item}"`)
+                .join('; ');
+        parts.push(
+          `SUBHEADLINE & EXACT CHECKLIST: Directly below the headline, render ONLY these exact Spanish items verbatim: ${formattedItems}. Strictly NO extra bullets, NO invented benefits, and NO additional lines of text.`,
+        );
+      } else {
+        parts.push(
+          `SUBHEADLINE TYPOGRAPHY: Directly below the headline, render ONLY this exact Spanish subtitle verbatim in clean readable sans-serif (1 to 2 lines, subtle brand accent color allowed): "${subline}". Do NOT turn it into a checklist, do NOT draw checkmark icons, and do NOT invent any extra bullet points, benefits, or paragraphs.`,
+        );
+      }
     }
 
-    if (cta) {
-      const ctaWithArrow = cta.includes('→') || cta.includes('>') ? cta : `${cta} →`;
-      parts.push(
-        `CALL TO ACTION BUTTON: Eye-catching rounded pill CTA button with text: "${ctaWithArrow}". Placed cleanly in the lower half of the design in high-contrast vibrant accent color (e.g. vibrant fuchsia / pink or brand accent) with crisp readable text.`,
-      );
-    }
-
-    if (hasLogo) {
-      parts.push(
-        `BRAND IDENTITY & EDITORIAL FOOTER: At the bottom, render a clean, high-end editorial brand footer. On the right side, render the brand tagline in spaced small-caps and editorial micro-labels in the corner. CRITICAL LOGO REQUIREMENT: On the left side of the footer, leave a completely clean, empty space for the official logo. Do NOT draw, invent, or render any brand emblem, mascot, animal head, icon, crest, or fake logo graphic anywhere in the image. The official brand logo will be composited onto the bottom-left by software. Absolutely zero fictional mascots and no hallucinated logos.`,
-      );
-    } else {
-      parts.push(
-        `BRAND IDENTITY & EDITORIAL FOOTER: At the bottom, render a clean, high-end editorial brand footer: the exact wordmark "${productName}" in clean modern typography, followed by the brand tagline in spaced small-caps, and editorial micro-labels in the corner. Zero fake barcodes, no random model numbers, no watermarks, no fictional mascots.`,
-      );
-    }
+    parts.push(
+      hasLogo
+        ? 'BOTTOM SAFE ZONE (NO FOOTER, NO CTA BUTTONS): Give the hero visual/photography maximum prominence in the center and lower-middle area. Do NOT draw any clickable-looking CTA pill button, web button, or action arrow inside the image (the call to action lives in the post caption). Keep the bottom 12% of the canvas as a completely clean, uncluttered continuation of the background scene. Do NOT draw any white footer bar, bottom strip, divider line, tagline, copyright notice, legal text, badge, box, or placeholder text. Do NOT draw, invent, or render any brand emblem, mascot, animal icon, crest, wordmark, or logo graphic anywhere in the image. The brand footer and logo are composited programmatically after generation.'
+        : 'BOTTOM SAFE ZONE (NO FOOTER, NO CTA BUTTONS): Give the hero visual/photography maximum prominence in the center and lower-middle area. Do NOT draw any clickable-looking CTA pill button, web button, or action arrow inside the image (the call to action lives in the post caption). Keep the bottom 12% of the canvas as a completely clean, uncluttered continuation of the background scene. Do NOT draw any white footer bar, bottom strip, copyright notice, legal text, badges, or corner labels. The brand footer is composited programmatically after generation.',
+    );
 
     if (scene) {
       parts.push(`ESCENA Y COMPOSICIÓN: ${scene}`);
     }
 
     parts.push(
-      'DIRECTRICES VISUALES Y MOCKUPS: Composición publicitaria de nivel agencia y performance marketing. Si el concepto involucra una app móvil o recuerdos digitales, incluye en primer plano un mockup hiperrealista (por ejemplo, una mano sosteniendo un smartphone moderno mostrando la interfaz real con cuadrícula de fotos o funciones activas con branding de "${productName}") perfectamente integrado con la iluminación ambiental de la escena de fondo. Si involucra eventos (bodas, XV años, convenciones, bautizos), muestra a los protagonistas y a los invitados interactuando alegremente capturando fotos con sus teléfonos. Si es un concepto mágico de marca, ilustra al alebrije o símbolo resplandeciente rodeado de fotografías flotantes con destellos dorados.',
-      `CONTROL DE TEXTO Y LIMPIEZA: Los ÚNICOS textos permitidos en la imagen son el HEADLINE especificado, el SUBTITLE/CHECKLIST y el botón CTA. ESTRICTAMENTE PROHIBIDO generar números de serie inventados (como CJ201, códigos de modelo o identificadores aleatorios), sellos falsos, marcas de agua, ni texto ficticio en las esquinas o bordes.${hasLogo ? ' PROHIBIDO inventar o dibujar isotipos, emblemas o mascotas gráficas de marca; el logo oficial se superpone automáticamente por software.' : ''}`,
+      `DIRECTRICES VISUALES Y MOCKUPS: Composición publicitaria de nivel agencia y performance marketing. Si el concepto involucra una app móvil o recuerdos digitales, incluye en primer plano un mockup hiperrealista (por ejemplo, una mano sosteniendo un smartphone moderno mostrando la interfaz real con cuadrícula de fotos o funciones activas${hasLogo ? '' : ` de "${productName}"`}) perfectamente integrado con la iluminación ambiental de la escena de fondo. Si involucra eventos (bodas, XV años, convenciones, bautizos), muestra a los protagonistas y a los invitados interactuando alegremente capturando fotos con sus teléfonos. Si es un concepto mágico de marca, ilustra el símbolo resplandeciente rodeado de fotografías flotantes con destellos dorados.`,
+      `CONTROL DE TEXTO Y LIMPIEZA: Renderiza ÚNICA Y EXACTAMENTE (verbatim) los textos especificados en HEADLINE y SUBHEADLINE — todo estrictamente en español. ESTRICTAMENTE PROHIBIDO dibujar botones CTA falsos en píldora o botones web clicables ("Ver más →", "Agenda demo →", etc.), inventar precios, montos de dinero ($), tarjetas de planes/pricing, tablas comparativas, diagramas con texto pequeño, párrafos adicionales, viñetas/checklists extra, textos de relleno o galimatías, etiquetas flotantes o banners repetidos sobre la fotografía, barras de footer, líneas de copyright (©), palabras en inglés o metadatos ("Pricing", "Benefit", "editorial", "micro-labels", "official logo", "tagline"), números de serie inventados (como CJ201), sellos falsos o marcas de agua.${hasLogo ? ' PROHIBIDO inventar o dibujar isotipos, emblemas, placeholders o mascotas gráficas de marca.' : ''}`,
     );
 
     if (input.visualFormat === 'carousel') {

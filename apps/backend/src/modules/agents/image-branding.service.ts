@@ -7,6 +7,44 @@ export interface LogoOverlayOptions {
   placement?: 'top-left' | 'bottom-left' | 'top-right';
 }
 
+export interface EditorialFooterOptions {
+  productName: string;
+  logoAssetId?: string | null;
+  tagline?: string | null;
+  accentColor?: string | null;
+  fontFamily?: string | null;
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function sanitizeHexColor(hex?: string | null, fallback = '#ec4899'): string {
+  const cleaned = hex?.trim();
+  if (cleaned && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(cleaned)) {
+    return cleaned;
+  }
+  return fallback;
+}
+
+function sanitizeSvgFontFamily(fontFamily?: string | null): string {
+  const raw = fontFamily?.trim() || 'Helvetica Neue, Arial, sans-serif';
+  return escapeXml(raw.replace(/["']/g, ''));
+}
+
+function truncateLabel(text: string, maxChars: number): string {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (normalized.length <= maxChars) {
+    return normalized;
+  }
+  return `${normalized.slice(0, maxChars - 1).trimEnd()}…`;
+}
+
 @Injectable()
 export class ImageBrandingService {
   private readonly logger = new Logger(ImageBrandingService.name);
@@ -71,6 +109,101 @@ export class ImageBrandingService {
     }
 
     throw new Error(`Logo overlay failed for asset ${logoAssetId}`);
+  }
+
+  /**
+   * Renders a deterministic editorial footer band at the bottom of marketing ad creatives:
+   * solid white strip, crisp brand accent top divider, vertically-centered official logo
+   * on the left (or clean wordmark fallback), and tracked uppercase brand/tagline on the right.
+   */
+  async applyEditorialFooter(
+    tenantId: string,
+    imageBuffer: Buffer,
+    options: EditorialFooterOptions,
+  ): Promise<Buffer> {
+    const normalizedBase = await sharp(imageBuffer).ensureAlpha().png().toBuffer();
+    const base = sharp(normalizedBase);
+    const metadata = await base.metadata();
+    const width = metadata.width ?? 1024;
+    const height = metadata.height ?? 1024;
+
+    const footerH = Math.max(76, Math.min(168, Math.round(height * 0.105)));
+    const accentH = Math.max(2, Math.round(height * 0.003));
+    const innerH = Math.max(40, footerH - accentH);
+    const footerTop = Math.max(0, height - footerH);
+    const padX = Math.max(28, Math.round(width * 0.044));
+
+    const accentColor = sanitizeHexColor(options.accentColor, '#ec4899');
+    const fontFamily = sanitizeSvgFontFamily(options.fontFamily);
+    const productName = options.productName?.trim() || 'Marca';
+    const rawTagline = options.tagline?.trim() || '';
+
+    let logoPng: Buffer | null = null;
+    let logoH = 0;
+
+    if (options.logoAssetId) {
+      try {
+        const logoFile = await this.assets.readFile(tenantId, options.logoAssetId);
+        const maxLogoH = Math.max(36, Math.round(innerH * 0.66));
+        const maxLogoW = Math.max(120, Math.round(width * 0.28));
+        logoPng = await this.rasterizeLogoToBox(
+          logoFile.buffer,
+          logoFile.mimeType,
+          maxLogoW,
+          maxLogoH,
+        );
+        const logoMeta = await sharp(logoPng).metadata();
+        logoH = logoMeta.height ?? maxLogoH;
+      } catch (error) {
+        this.logger.warn(
+          `Editorial footer logo load failed for ${options.logoAssetId}; falling back to wordmark: ${
+            error instanceof Error ? error.message : error
+          }`,
+        );
+        logoPng = null;
+      }
+    }
+
+    const centerY = accentH + innerH / 2;
+    const rightTextRaw = rawTagline
+      ? rawTagline.toUpperCase()
+      : logoPng
+        ? productName.toUpperCase()
+        : '';
+    const rightText = rightTextRaw ? truncateLabel(rightTextRaw, 42) : '';
+    const wordmarkText = !logoPng ? truncateLabel(productName, 28) : '';
+
+    const rightFontSize = Math.max(
+      12,
+      Math.min(20, Math.round(width * (rightText.length > 26 ? 0.014 : 0.0165))),
+    );
+    const wordmarkFontSize = Math.max(18, Math.min(30, Math.round(innerH * 0.34)));
+
+    const svg = [
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${footerH}">`,
+      `  <rect x="0" y="0" width="${width}" height="${footerH}" fill="#ffffff" />`,
+      `  <rect x="0" y="0" width="${width}" height="${accentH}" fill="${accentColor}" />`,
+      wordmarkText
+        ? `  <text x="${padX}" y="${centerY}" fill="#111827" font-family='${fontFamily}' font-size="${wordmarkFontSize}" font-weight="700" dominant-baseline="central">${escapeXml(wordmarkText)}</text>`
+        : '',
+      rightText
+        ? `  <text x="${width - padX}" y="${centerY}" fill="#1f2937" font-family='${fontFamily}' font-size="${rightFontSize}" font-weight="600" letter-spacing="2.4" text-anchor="end" dominant-baseline="central">${escapeXml(rightText)}</text>`
+        : '',
+      `</svg>`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const layers: Array<{ input: Buffer; top: number; left: number }> = [
+      { input: Buffer.from(svg), top: footerTop, left: 0 },
+    ];
+
+    if (logoPng) {
+      const logoTop = footerTop + accentH + Math.max(0, Math.round((innerH - logoH) / 2));
+      layers.push({ input: logoPng, top: logoTop, left: padX });
+    }
+
+    return base.composite(layers).png().toBuffer();
   }
 
   private async compositeLogo(
@@ -150,9 +283,24 @@ export class ImageBrandingService {
     mimeType: string,
     targetWidth: number,
   ): Promise<Buffer> {
+    return this.rasterizeLogoToBox(buffer, mimeType, targetWidth);
+  }
+
+  private async rasterizeLogoToBox(
+    buffer: Buffer,
+    mimeType: string,
+    maxWidth: number,
+    maxHeight?: number,
+  ): Promise<Buffer> {
     const isSvg =
       mimeType.includes('svg') ||
       buffer.slice(0, 256).toString('utf8').trimStart().startsWith('<');
+    const resizeOptions = {
+      width: maxWidth,
+      ...(maxHeight ? { height: maxHeight } : {}),
+      fit: 'inside' as const,
+      withoutEnlargement: false,
+    };
 
     try {
       const pipeline = isSvg ? sharp(buffer, { density: 300 }) : sharp(buffer);
@@ -160,13 +308,13 @@ export class ImageBrandingService {
       try {
         return await pipeline
           .trim({ threshold: 10 })
-          .resize({ width: targetWidth, fit: 'inside', withoutEnlargement: false })
+          .resize(resizeOptions)
           .ensureAlpha()
           .png()
           .toBuffer();
       } catch {
         return sharp(buffer)
-          .resize({ width: targetWidth, fit: 'inside', withoutEnlargement: false })
+          .resize(resizeOptions)
           .ensureAlpha()
           .png()
           .toBuffer();

@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-07
+
+### Added
+
+- **Footer editorial determinista en Sharp (`ImageBrandingService.applyEditorialFooter`)**:
+  - Compone de forma consistente una barra inferior blanca limpia con línea superior de acento en el color de marca, logo oficial recortado y centrado verticalmente a la izquierda (con fallback a wordmark si el producto no tiene logo) y nombre de marca o tagline real en mayúsculas espaciadas a la derecha.
+  - Integrado automáticamente en `ImageGenerationService` para creativos nativos publicitarios (`isNativeCreative`), eliminando colisiones entre el logo oficial y texto/placeholders generados por IA.
+
+### Changed
+
+- **Eliminación de botones CTA falsos en imágenes para RRSS**:
+  - Removido el bloque de botón CTA en píldora en `buildBrandedImagePrompt`, `social-copy-prompt-builder.util.ts` y `compositeVisualTextOverlay`; el llamado a la acción (`callToAction` / `visualCta`) se mantiene exclusivamente en el copy del post para dar mayor protagonismo visual a la fotografía y evitar elementos no clicables.
+- **Renderizado estricto de subtítulos y listas (`parseExplicitSublineItems`)**:
+  - Distingue entre subtítulos de una sola frase (`SUBHEADLINE TYPOGRAPHY` verbatim sin checks) y listas explícitas separadas por `•`, `|`, `✓`, `✔` o saltos de línea (`SUBHEADLINE & EXACT CHECKLIST`), evitando que la IA invente bullets o galimatías.
+- **Reemplazo del Arquetipo D de composición**:
+  - Sustituye *"Infografía One-Pager / Proceso & Pricing"* por un *Editorial Split / Experiencia en Dos Planos* puramente visual para evitar precios inventados (`$...`), tarjetas de planes ficticias y texto en inglés.
+
+### Fixed
+
+- Corregida la fuga de instrucciones del prompt al arte final (*"Official Logo"*, *"editorial micro-labels"*, *"LA BARN-END TAGLLEINE"*, *"Benefit..."*, *"Pricing"*) y corregida la interpolación literal `${productName}` en `image-branding.util.ts`.
+
 ## [0.4.0] — 2026-11-02
 
 ### Added

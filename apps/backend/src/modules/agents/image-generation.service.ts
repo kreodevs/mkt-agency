@@ -423,16 +423,32 @@ export class ImageGenerationService implements OnModuleInit {
   private async resolveProductBranding(
     tenantId: string,
     productId?: string,
-  ): Promise<{ productName: string; logoAssetId: string | null }> {
+  ): Promise<{
+    productName: string;
+    logoAssetId: string | null;
+    accentColor?: string | null;
+    fontFamily?: string | null;
+    tagline?: string | null;
+  }> {
     if (!productId) {
       return { productName: 'Marca', logoAssetId: null };
     }
 
     try {
       const product = await this.productService.findOwnedEntity(tenantId, productId);
+      const brandKit = resolveVisualBrandKit(product, null);
+      const rawTagline =
+        typeof product.metadata?.tagline === 'string'
+          ? product.metadata.tagline.trim()
+          : typeof product.metadata?.slogan === 'string'
+            ? product.metadata.slogan.trim()
+            : null;
       return {
         productName: product.name,
         logoAssetId: getProductLogoAssetId(product.metadata),
+        accentColor: brandKit.accentColor || brandKit.primaryColor,
+        fontFamily: brandKit.fontFamily ?? null,
+        tagline: rawTagline || null,
       };
     } catch {
       return { productName: 'Marca', logoAssetId: null };
@@ -453,9 +469,13 @@ export class ImageGenerationService implements OnModuleInit {
       return imageBuffer;
     }
     try {
-      return await this.imageBranding.applyProductLogo(
-        tenantId, imageBuffer, branding.logoAssetId, options,
-      );
+      return options
+        ? await this.imageBranding.applyProductLogo(
+            tenantId, imageBuffer, branding.logoAssetId, options,
+          )
+        : await this.imageBranding.applyProductLogo(
+            tenantId, imageBuffer, branding.logoAssetId,
+          );
     } catch (error) {
       this.logger.error(
         `Logo overlay failed for product ${productId} (asset ${branding.logoAssetId}): ${
@@ -463,6 +483,32 @@ export class ImageGenerationService implements OnModuleInit {
         }`,
       );
       return imageBuffer;
+    }
+  }
+
+  private async applyEditorialFooterOverlay(
+    tenantId: string,
+    productId: string,
+    imageBuffer: Buffer,
+  ): Promise<Buffer> {
+    const branding = await this.resolveProductBranding(tenantId, productId);
+    try {
+      return await this.imageBranding.applyEditorialFooter(tenantId, imageBuffer, {
+        productName: branding.productName,
+        logoAssetId: branding.logoAssetId,
+        tagline: branding.tagline,
+        accentColor: branding.accentColor,
+        fontFamily: branding.fontFamily,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Editorial footer overlay failed for product ${productId}: ${
+          error instanceof Error ? error.message : error
+        }`,
+      );
+      return this.applyLogoOverlay(tenantId, productId, imageBuffer, {
+        placement: 'bottom-left',
+      });
     }
   }
 
@@ -702,8 +748,9 @@ export class ImageGenerationService implements OnModuleInit {
     }
 
     if (productId) {
-      const placement = isNativeCreative ? 'bottom-left' : 'top-left';
-      finalBuffer = await this.applyLogoOverlay(tenantId, productId, finalBuffer, { placement });
+      finalBuffer = isNativeCreative
+        ? await this.applyEditorialFooterOverlay(tenantId, productId, finalBuffer)
+        : await this.applyLogoOverlay(tenantId, productId, finalBuffer, { placement: 'top-left' });
     }
 
     const extension = contentType.split('/').pop() || 'png';
