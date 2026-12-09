@@ -250,15 +250,22 @@ export async function fetchFacebookInstagramProfileById(params: {
   return parseInstagramResponse<InstagramProfileResponse>(response);
 }
 
+export interface DiscoverFacebookInstagramResult {
+  account: DiscoveredFacebookInstagramAccount | null;
+  diagnostic: string | null;
+}
+
 export async function discoverInstagramAccountViaFacebook(
   accessToken: string,
-): Promise<DiscoveredFacebookInstagramAccount | null> {
-  // 1. Facebook Login: Pages linked to Instagram Business/Creator accounts
+): Promise<DiscoverFacebookInstagramResult> {
+  const diagnostics: string[] = [];
+
+  // 1. Facebook Login: Pages linked to Instagram Business or Creator accounts
   try {
     const pagesUrl = new URL(`${FACEBOOK_GRAPH_BASE}/${INSTAGRAM_API_VERSION}/me/accounts`);
     pagesUrl.searchParams.set(
       'fields',
-      'id,name,instagram_business_account{id,username,name,profile_picture_url}',
+      'id,name,instagram_business_account{id,username,name,profile_picture_url},connected_instagram_account{id,username,name,profile_picture_url}',
     );
     pagesUrl.searchParams.set('access_token', accessToken);
     const pagesRes = await fetch(pagesUrl.toString(), { method: 'GET' });
@@ -272,23 +279,48 @@ export async function discoverInstagramAccountViaFacebook(
           name?: string;
           profile_picture_url?: string;
         };
+        connected_instagram_account?: {
+          id: string;
+          username?: string;
+          name?: string;
+          profile_picture_url?: string;
+        };
       }>;
     }>(pagesRes);
 
-    const match = pagesData.data?.find((page) => Boolean(page.instagram_business_account?.id));
-    if (match?.instagram_business_account?.id) {
-      const ig = match.instagram_business_account;
+    const pages = pagesData.data ?? [];
+    const match = pages.find((page) =>
+      Boolean(page.instagram_business_account?.id || page.connected_instagram_account?.id),
+    );
+    const ig = match?.instagram_business_account ?? match?.connected_instagram_account;
+    if (match && ig?.id) {
       return {
-        igUserId: ig.id,
-        username: ig.username ?? null,
-        name: ig.name ?? null,
-        profilePictureUrl: ig.profile_picture_url ?? null,
-        pageId: match.id,
-        pageName: match.name ?? null,
+        account: {
+          igUserId: ig.id,
+          username: ig.username ?? null,
+          name: ig.name ?? null,
+          profilePictureUrl: ig.profile_picture_url ?? null,
+          pageId: match.id,
+          pageName: match.name ?? null,
+        },
+        diagnostic: null,
       };
     }
-  } catch {
-    // Fall through to Unified Login assigned_instagram_accounts
+
+    if (pages.length === 0) {
+      diagnostics.push(
+        'Meta devolvió 0 Páginas de Facebook en /me/accounts (verifica haber marcado tu Página en el diálogo de permisos y tener rol de Administrador).',
+      );
+    } else {
+      const names = pages.map((p) => p.name || p.id).join(', ');
+      diagnostics.push(
+        `Se encontraron ${pages.length} Página(s) (${names}), pero ninguna devolvió instagram_business_account ni connected_instagram_account (vincula tu cuenta profesional de Instagram a la Página en Instagram → Editar perfil → Página).`,
+      );
+    }
+  } catch (err) {
+    diagnostics.push(
+      `/me/accounts falló: ${err instanceof Error ? err.message : String(err)}`,
+    );
   }
 
   // 2. Unified Login (SUAT): assigned_instagram_accounts
@@ -311,19 +343,27 @@ export async function discoverInstagramAccountViaFacebook(
     const first = assignedData.data?.[0];
     if (first?.id) {
       return {
-        igUserId: first.id,
-        username: first.username ?? null,
-        name: first.name ?? null,
-        profilePictureUrl: first.profile_picture_url ?? null,
-        pageId: null,
-        pageName: null,
+        account: {
+          igUserId: first.id,
+          username: first.username ?? null,
+          name: first.name ?? null,
+          profilePictureUrl: first.profile_picture_url ?? null,
+          pageId: null,
+          pageName: null,
+        },
+        diagnostic: null,
       };
     }
-  } catch {
-    // No assigned accounts found
+  } catch (err) {
+    diagnostics.push(
+      `/me/assigned_instagram_accounts falló: ${err instanceof Error ? err.message : String(err)}`,
+    );
   }
 
-  return null;
+  return {
+    account: null,
+    diagnostic: diagnostics.join(' | ') || null,
+  };
 }
 
 export async function createInstagramMediaContainer(params: {

@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.6.3] — 2026-12-08
+
+### Fixed
+
+- **Diagnóstico real en errores de callback OAuth de Instagram y soporte para cuentas Creator (`connected_instagram_account`)**:
+  - Extrae el mensaje real de `HttpException` en `ProductInstagramService.handleOAuthCallback` en lugar de guardar el genérico `"Bad Request Exception"`.
+  - `discoverInstagramAccountViaFacebook` ahora consulta también `connected_instagram_account` (cuentas Creator vinculadas a Páginas de Facebook) y devuelve el detalle exacto de `/me/accounts` (cuántas páginas devolvió Meta o el error exacto de Graph API) en `lastError`.
+
 ## [0.6.2] — 2026-12-08
 
 ### Added

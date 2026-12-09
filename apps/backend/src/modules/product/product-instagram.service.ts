@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
@@ -300,14 +301,30 @@ export class ProductInstagramService {
 
       return `${productUrl}?instagram=connected#instagram`;
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Error al completar conexión con Instagram';
+      const message = this.extractReadableError(err);
       this.logger.error(`Instagram OAuth callback error for product ${productId}: ${message}`);
       account.status = 'error';
       account.lastError = message;
       await this.accounts.save(account);
       return `${productUrl}?instagram=error&reason=${encodeURIComponent(message)}#instagram`;
     }
+  }
+
+  private extractReadableError(err: unknown): string {
+    if (err instanceof HttpException) {
+      const response = err.getResponse();
+      if (typeof response === 'string') return response;
+      if (response && typeof response === 'object') {
+        const record = response as Record<string, unknown>;
+        if (typeof record.error === 'string' && record.error.trim()) return record.error;
+        if (typeof record.message === 'string' && record.message.trim()) return record.message;
+        if (Array.isArray(record.message) && record.message.length > 0) {
+          return String(record.message[0]);
+        }
+      }
+    }
+    if (err instanceof Error && err.message) return err.message;
+    return 'Error al completar conexión con Instagram';
   }
 
   private async completeInstagramLoginOAuth(
@@ -407,10 +424,12 @@ export class ProductInstagramService {
       }
     }
 
-    const discovered = await discoverInstagramAccountViaFacebook(finalAccessToken);
+    const { account: discovered, diagnostic } =
+      await discoverInstagramAccountViaFacebook(finalAccessToken);
     if (!discovered) {
       throw new BadRequestException({
         error:
+          diagnostic ??
           'No se encontró ninguna cuenta profesional de Instagram vinculada a tus Páginas de Facebook autorizadas. Asegúrate de que tu Instagram sea cuenta Profesional (Business/Creator) y esté vinculada a una Página de Facebook.',
         code: 'INSTAGRAM_ACCOUNT_NOT_FOUND',
       });
@@ -481,10 +500,12 @@ export class ProductInstagramService {
           name = profile.name ?? null;
           profilePictureUrl = profile.profile_picture_url ?? null;
         } else {
-          const discovered = await discoverInstagramAccountViaFacebook(token);
+          const { account: discovered, diagnostic } =
+            await discoverInstagramAccountViaFacebook(token);
           if (!discovered) {
             throw new BadRequestException({
               error:
+                diagnostic ??
                 'El token es válido pero no se encontró una cuenta profesional de Instagram vinculada a tus Páginas de Facebook. Verifica los permisos pages_show_list e instagram_basic o ingresa el Instagram User ID manualmente.',
               code: 'INSTAGRAM_ACCOUNT_NOT_FOUND',
             });
