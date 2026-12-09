@@ -3,9 +3,20 @@ export const INSTAGRAM_OAUTH_AUTHORIZE_URL = 'https://www.instagram.com/oauth/au
 export const INSTAGRAM_OAUTH_TOKEN_URL = 'https://api.instagram.com/oauth/access_token';
 export const INSTAGRAM_GRAPH_BASE = 'https://graph.instagram.com';
 
+export const FACEBOOK_OAUTH_AUTHORIZE_URL = `https://www.facebook.com/${INSTAGRAM_API_VERSION}/dialog/oauth`;
+export const FACEBOOK_GRAPH_BASE = 'https://graph.facebook.com';
+
 export const INSTAGRAM_DEFAULT_SCOPES = [
   'instagram_business_basic',
   'instagram_business_content_publish',
+] as const;
+
+export const FACEBOOK_INSTAGRAM_DEFAULT_SCOPES = [
+  'instagram_basic',
+  'instagram_content_publish',
+  'pages_show_list',
+  'pages_read_engagement',
+  'business_management',
 ] as const;
 
 export interface InstagramShortLivedTokenResponse {
@@ -16,8 +27,8 @@ export interface InstagramShortLivedTokenResponse {
 
 export interface InstagramLongLivedTokenResponse {
   access_token: string;
-  token_type: string;
-  expires_in: number;
+  token_type?: string;
+  expires_in?: number;
 }
 
 export interface InstagramProfileResponse {
@@ -27,6 +38,15 @@ export interface InstagramProfileResponse {
   name?: string;
   account_type?: string;
   profile_picture_url?: string;
+}
+
+export interface DiscoveredFacebookInstagramAccount {
+  igUserId: string;
+  username: string | null;
+  name: string | null;
+  profilePictureUrl: string | null;
+  pageId: string | null;
+  pageName: string | null;
 }
 
 export interface InstagramContainerStatusResponse {
@@ -64,6 +84,32 @@ export function buildInstagramAuthorizeUrl(params: {
   return url.toString();
 }
 
+export function buildFacebookInstagramAuthorizeUrl(params: {
+  appId: string;
+  redirectUri: string;
+  state: string;
+  configId?: string | null;
+  scopes?: readonly string[];
+}): string {
+  const url = new URL(FACEBOOK_OAUTH_AUTHORIZE_URL);
+  url.searchParams.set('client_id', params.appId);
+  url.searchParams.set('redirect_uri', params.redirectUri);
+  url.searchParams.set('response_type', 'code');
+  url.searchParams.set('state', params.state);
+
+  if (params.configId && params.configId.trim().length > 0) {
+    url.searchParams.set('config_id', params.configId.trim());
+    url.searchParams.set('override_default_response_type', 'true');
+  } else {
+    url.searchParams.set(
+      'scope',
+      (params.scopes ?? FACEBOOK_INSTAGRAM_DEFAULT_SCOPES).join(','),
+    );
+  }
+
+  return url.toString();
+}
+
 async function parseInstagramResponse<T>(response: Response): Promise<T> {
   const text = await response.text();
   let json: Record<string, unknown> = {};
@@ -72,7 +118,7 @@ async function parseInstagramResponse<T>(response: Response): Promise<T> {
   } catch {
     if (!response.ok) {
       throw new InstagramGraphError(
-        `Error HTTP ${response.status} desde Instagram API: ${text.slice(0, 200)}`,
+        `Error HTTP ${response.status} desde Meta/Instagram API: ${text.slice(0, 200)}`,
         response.status,
       );
     }
@@ -88,7 +134,7 @@ async function parseInstagramResponse<T>(response: Response): Promise<T> {
       (errObj?.message as string | undefined) ||
       (json.error_message as string | undefined) ||
       (typeof json.error === 'string' ? json.error : undefined) ||
-      `Error HTTP ${response.status} desde Instagram API`;
+      `Error HTTP ${response.status} desde Meta/Instagram API`;
     const code = typeof errObj?.code === 'number' ? errObj.code : undefined;
     const subcode =
       typeof errObj?.error_subcode === 'number' ? errObj.error_subcode : undefined;
@@ -145,6 +191,37 @@ export async function refreshInstagramLongLivedToken(
   return parseInstagramResponse<InstagramLongLivedTokenResponse>(response);
 }
 
+export async function exchangeFacebookCodeForToken(params: {
+  appId: string;
+  appSecret: string;
+  redirectUri: string;
+  code: string;
+}): Promise<InstagramLongLivedTokenResponse> {
+  const url = new URL(`${FACEBOOK_GRAPH_BASE}/${INSTAGRAM_API_VERSION}/oauth/access_token`);
+  url.searchParams.set('client_id', params.appId);
+  url.searchParams.set('client_secret', params.appSecret);
+  url.searchParams.set('redirect_uri', params.redirectUri);
+  url.searchParams.set('code', params.code);
+
+  const response = await fetch(url.toString(), { method: 'GET' });
+  return parseInstagramResponse<InstagramLongLivedTokenResponse>(response);
+}
+
+export async function exchangeFacebookLongLivedToken(params: {
+  appId: string;
+  appSecret: string;
+  shortLivedToken: string;
+}): Promise<InstagramLongLivedTokenResponse> {
+  const url = new URL(`${FACEBOOK_GRAPH_BASE}/${INSTAGRAM_API_VERSION}/oauth/access_token`);
+  url.searchParams.set('grant_type', 'fb_exchange_token');
+  url.searchParams.set('client_id', params.appId);
+  url.searchParams.set('client_secret', params.appSecret);
+  url.searchParams.set('fb_exchange_token', params.shortLivedToken);
+
+  const response = await fetch(url.toString(), { method: 'GET' });
+  return parseInstagramResponse<InstagramLongLivedTokenResponse>(response);
+}
+
 export async function fetchInstagramProfile(
   accessToken: string,
 ): Promise<InstagramProfileResponse> {
@@ -159,12 +236,104 @@ export async function fetchInstagramProfile(
   return parseInstagramResponse<InstagramProfileResponse>(response);
 }
 
+export async function fetchFacebookInstagramProfileById(params: {
+  igUserId: string;
+  accessToken: string;
+}): Promise<InstagramProfileResponse> {
+  const url = new URL(
+    `${FACEBOOK_GRAPH_BASE}/${INSTAGRAM_API_VERSION}/${encodeURIComponent(params.igUserId)}`,
+  );
+  url.searchParams.set('fields', 'id,username,name,profile_picture_url');
+  url.searchParams.set('access_token', params.accessToken);
+
+  const response = await fetch(url.toString(), { method: 'GET' });
+  return parseInstagramResponse<InstagramProfileResponse>(response);
+}
+
+export async function discoverInstagramAccountViaFacebook(
+  accessToken: string,
+): Promise<DiscoveredFacebookInstagramAccount | null> {
+  // 1. Facebook Login: Pages linked to Instagram Business/Creator accounts
+  try {
+    const pagesUrl = new URL(`${FACEBOOK_GRAPH_BASE}/${INSTAGRAM_API_VERSION}/me/accounts`);
+    pagesUrl.searchParams.set(
+      'fields',
+      'id,name,instagram_business_account{id,username,name,profile_picture_url}',
+    );
+    pagesUrl.searchParams.set('access_token', accessToken);
+    const pagesRes = await fetch(pagesUrl.toString(), { method: 'GET' });
+    const pagesData = await parseInstagramResponse<{
+      data?: Array<{
+        id: string;
+        name?: string;
+        instagram_business_account?: {
+          id: string;
+          username?: string;
+          name?: string;
+          profile_picture_url?: string;
+        };
+      }>;
+    }>(pagesRes);
+
+    const match = pagesData.data?.find((page) => Boolean(page.instagram_business_account?.id));
+    if (match?.instagram_business_account?.id) {
+      const ig = match.instagram_business_account;
+      return {
+        igUserId: ig.id,
+        username: ig.username ?? null,
+        name: ig.name ?? null,
+        profilePictureUrl: ig.profile_picture_url ?? null,
+        pageId: match.id,
+        pageName: match.name ?? null,
+      };
+    }
+  } catch {
+    // Fall through to Unified Login assigned_instagram_accounts
+  }
+
+  // 2. Unified Login (SUAT): assigned_instagram_accounts
+  try {
+    const assignedUrl = new URL(
+      `${FACEBOOK_GRAPH_BASE}/${INSTAGRAM_API_VERSION}/me/assigned_instagram_accounts`,
+    );
+    assignedUrl.searchParams.set('fields', 'id,username,name,profile_picture_url');
+    assignedUrl.searchParams.set('access_token', accessToken);
+    const assignedRes = await fetch(assignedUrl.toString(), { method: 'GET' });
+    const assignedData = await parseInstagramResponse<{
+      data?: Array<{
+        id: string;
+        username?: string;
+        name?: string;
+        profile_picture_url?: string;
+      }>;
+    }>(assignedRes);
+
+    const first = assignedData.data?.[0];
+    if (first?.id) {
+      return {
+        igUserId: first.id,
+        username: first.username ?? null,
+        name: first.name ?? null,
+        profilePictureUrl: first.profile_picture_url ?? null,
+        pageId: null,
+        pageName: null,
+      };
+    }
+  } catch {
+    // No assigned accounts found
+  }
+
+  return null;
+}
+
 export async function createInstagramMediaContainer(params: {
   igUserId: string;
   accessToken: string;
   payload: Record<string, string | boolean>;
+  apiBase?: string;
 }): Promise<{ id: string }> {
-  const url = `${INSTAGRAM_GRAPH_BASE}/${INSTAGRAM_API_VERSION}/${encodeURIComponent(params.igUserId)}/media`;
+  const base = params.apiBase ?? FACEBOOK_GRAPH_BASE;
+  const url = `${base}/${INSTAGRAM_API_VERSION}/${encodeURIComponent(params.igUserId)}/media`;
   const body = new URLSearchParams();
   for (const [key, value] of Object.entries(params.payload)) {
     body.set(key, String(value));
@@ -182,9 +351,11 @@ export async function createInstagramMediaContainer(params: {
 export async function getInstagramContainerStatus(params: {
   containerId: string;
   accessToken: string;
+  apiBase?: string;
 }): Promise<InstagramContainerStatusResponse> {
+  const base = params.apiBase ?? FACEBOOK_GRAPH_BASE;
   const url = new URL(
-    `${INSTAGRAM_GRAPH_BASE}/${INSTAGRAM_API_VERSION}/${encodeURIComponent(params.containerId)}`,
+    `${base}/${INSTAGRAM_API_VERSION}/${encodeURIComponent(params.containerId)}`,
   );
   url.searchParams.set('fields', 'id,status_code,status');
   url.searchParams.set('access_token', params.accessToken);
@@ -197,8 +368,10 @@ export async function publishInstagramMediaContainer(params: {
   igUserId: string;
   creationId: string;
   accessToken: string;
+  apiBase?: string;
 }): Promise<{ id: string }> {
-  const url = `${INSTAGRAM_GRAPH_BASE}/${INSTAGRAM_API_VERSION}/${encodeURIComponent(params.igUserId)}/media_publish`;
+  const base = params.apiBase ?? FACEBOOK_GRAPH_BASE;
+  const url = `${base}/${INSTAGRAM_API_VERSION}/${encodeURIComponent(params.igUserId)}/media_publish`;
   const body = new URLSearchParams({
     creation_id: params.creationId,
     access_token: params.accessToken,
@@ -215,10 +388,12 @@ export async function publishInstagramMediaContainer(params: {
 export async function fetchInstagramMediaPermalink(params: {
   mediaId: string;
   accessToken: string;
+  apiBase?: string;
 }): Promise<string | null> {
   try {
+    const base = params.apiBase ?? FACEBOOK_GRAPH_BASE;
     const url = new URL(
-      `${INSTAGRAM_GRAPH_BASE}/${INSTAGRAM_API_VERSION}/${encodeURIComponent(params.mediaId)}`,
+      `${base}/${INSTAGRAM_API_VERSION}/${encodeURIComponent(params.mediaId)}`,
     );
     url.searchParams.set('fields', 'permalink');
     url.searchParams.set('access_token', params.accessToken);

@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.6.1] — 2026-12-08
+
+### Added
+
+- **Soporte multi-flujo para Instagram Platform (`facebook_login`, `unified_login` e `instagram_login`)**:
+  - Migración `1740000000051-AddInstagramAuthProviderFields` agregando `auth_provider`, `login_config_id`, `facebook_page_id` y `facebook_page_name` en `product_instagram_accounts`.
+  - Soporte completo para **Instagram API with Facebook Login** y **Instagram API with Unified Login** (`graph.facebook.com`, descubrimiento automático vía `/me/accounts` y `/me/assigned_instagram_accounts`, renovación de tokens de 60 días y publicación directa en `graph.facebook.com`).
+  - Selector de flujo de conexión y campo opcional de `Configuration ID` en `ProductInstagramPanel.tsx`, además de autodetección de tokens `EAA...` (Graph API Explorer) vs `IGAA...` en la conexión manual.
+
 ## [0.6.0] — 2026-12-08
 
 ### Added

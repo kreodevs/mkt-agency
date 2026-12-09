@@ -14,11 +14,19 @@ import {
   verifyOAuthState,
 } from '../../shared/crypto/secret-cipher.util';
 import {
+  buildFacebookInstagramAuthorizeUrl,
   buildInstagramAuthorizeUrl,
+  discoverInstagramAccountViaFacebook,
+  exchangeFacebookCodeForToken,
+  exchangeFacebookLongLivedToken,
   exchangeInstagramCodeForShortToken,
   exchangeInstagramLongLivedToken,
+  FACEBOOK_GRAPH_BASE,
+  FACEBOOK_INSTAGRAM_DEFAULT_SCOPES,
+  fetchFacebookInstagramProfileById,
   fetchInstagramProfile,
   INSTAGRAM_DEFAULT_SCOPES,
+  INSTAGRAM_GRAPH_BASE,
   InstagramGraphError,
   refreshInstagramLongLivedToken,
 } from './domain/instagram-graph.client';
@@ -29,7 +37,10 @@ import {
   UpdateProductInstagramAppConfigDto,
 } from './dto/product-instagram.dto';
 import { ProductEntity } from './infrastructure/typeorm/product.entity';
-import { ProductInstagramAccountEntity } from './infrastructure/typeorm/product-instagram-account.entity';
+import {
+  type InstagramAuthProvider,
+  ProductInstagramAccountEntity,
+} from './infrastructure/typeorm/product-instagram-account.entity';
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -98,6 +109,7 @@ export class ProductInstagramService {
         tenantId,
         productId,
         connectionMode: 'oauth',
+        authProvider: 'facebook_login',
         status: 'disconnected',
       });
     }
@@ -107,6 +119,10 @@ export class ProductInstagramService {
   private isTokenExpired(account: ProductInstagramAccountEntity): boolean {
     if (!account.tokenExpiresAt) return false;
     return account.tokenExpiresAt.getTime() <= Date.now();
+  }
+
+  private resolveGraphBase(provider: InstagramAuthProvider | null | undefined): string {
+    return provider === 'instagram_login' ? INSTAGRAM_GRAPH_BASE : FACEBOOK_GRAPH_BASE;
   }
 
   private toStatusResponse(
@@ -122,15 +138,26 @@ export class ProductInstagramService {
       effectiveStatus === 'connected' &&
       Boolean(account?.accessTokenEnc) &&
       Boolean(account?.igUserId);
+    const authProvider: InstagramAuthProvider = account?.authProvider ?? 'facebook_login';
+    const needsConfigId = authProvider === 'unified_login';
+    const appConfigured = Boolean(
+      account?.appId &&
+        account?.appSecretEnc &&
+        (!needsConfigId || Boolean(account?.loginConfigId)),
+    );
 
     return {
       productId,
       connected,
       status: effectiveStatus,
       connectionMode: account?.connectionMode ?? 'oauth',
+      authProvider,
+      loginConfigId: account?.loginConfigId ?? null,
+      facebookPageId: account?.facebookPageId ?? null,
+      facebookPageName: account?.facebookPageName ?? null,
       appId: account?.appId ?? null,
       hasAppSecret: Boolean(account?.appSecretEnc),
-      appConfigured: Boolean(account?.appId && account?.appSecretEnc),
+      appConfigured,
       redirectUri: this.getRedirectUri(),
       igUserId: account?.igUserId ?? null,
       username: account?.username ?? null,
@@ -167,6 +194,12 @@ export class ProductInstagramService {
     if (dto.appSecret && dto.appSecret.trim().length > 0) {
       account.appSecretEnc = encryptSecret(dto.appSecret.trim(), masterSecret);
     }
+    if (dto.authProvider) {
+      account.authProvider = dto.authProvider;
+    }
+    if (dto.loginConfigId !== undefined) {
+      account.loginConfigId = dto.loginConfigId.trim() || null;
+    }
 
     const saved = await this.accounts.save(account);
     return this.toStatusResponse(productId, saved);
@@ -181,19 +214,37 @@ export class ProductInstagramService {
     if (!account?.appId || !account?.appSecretEnc) {
       throw new BadRequestException({
         error:
-          'Configura primero el App ID y App Secret de Instagram para este producto antes de iniciar la conexión.',
+          'Configura primero el App ID y App Secret de Meta/Instagram para este producto antes de iniciar la conexión.',
         code: 'INSTAGRAM_APP_NOT_CONFIGURED',
+      });
+    }
+
+    const provider: InstagramAuthProvider = account.authProvider ?? 'facebook_login';
+    if (provider === 'unified_login' && !account.loginConfigId) {
+      throw new BadRequestException({
+        error: 'Unified Login requiere un Config ID de Facebook Login for Business.',
+        code: 'INSTAGRAM_CONFIG_ID_REQUIRED',
       });
     }
 
     const redirectUri = this.getRedirectUri();
     const state = signOAuthState({ tenantId, productId }, this.getMasterSecret(), 900);
-    const authorizeUrl = buildInstagramAuthorizeUrl({
-      appId: account.appId,
-      redirectUri,
-      state,
-      scopes: INSTAGRAM_DEFAULT_SCOPES,
-    });
+
+    const authorizeUrl =
+      provider === 'instagram_login'
+        ? buildInstagramAuthorizeUrl({
+            appId: account.appId,
+            redirectUri,
+            state,
+            scopes: INSTAGRAM_DEFAULT_SCOPES,
+          })
+        : buildFacebookInstagramAuthorizeUrl({
+            appId: account.appId,
+            redirectUri,
+            state,
+            configId: account.loginConfigId,
+            scopes: FACEBOOK_INSTAGRAM_DEFAULT_SCOPES,
+          });
 
     return { authorizeUrl, redirectUri };
   }
@@ -227,66 +278,26 @@ export class ProductInstagramService {
     }
 
     if (!query.code) {
-      return `${productUrl}?instagram=error&reason=${encodeURIComponent('Instagram no devolvió código de autorización')}#instagram`;
+      return `${productUrl}?instagram=error&reason=${encodeURIComponent('Meta no devolvió código de autorización')}#instagram`;
     }
 
     const account = await this.accounts.findOne({ where: { tenantId, productId } });
     if (!account?.appId || !account?.appSecretEnc) {
-      return `${productUrl}?instagram=error&reason=${encodeURIComponent('Credenciales de Instagram App no encontradas para este producto')}#instagram`;
+      return `${productUrl}?instagram=error&reason=${encodeURIComponent('Credenciales de Meta/Instagram App no encontradas para este producto')}#instagram`;
     }
 
     try {
       const appSecret = decryptSecret(account.appSecretEnc, masterSecret);
       const redirectUri = this.getRedirectUri();
-      // Meta occasionally appends "#_" to the code in some browsers
       const cleanCode = query.code.replace(/#_$/, '');
+      const provider: InstagramAuthProvider = account.authProvider ?? 'facebook_login';
 
-      const shortToken = await exchangeInstagramCodeForShortToken({
-        appId: account.appId,
-        appSecret,
-        redirectUri,
-        code: cleanCode,
-      });
-
-      let finalAccessToken = shortToken.access_token;
-      let expiresAt: Date | null = new Date(Date.now() + 60 * 60 * 1000);
-
-      try {
-        const longToken = await exchangeInstagramLongLivedToken({
-          appSecret,
-          shortLivedToken: shortToken.access_token,
-        });
-        finalAccessToken = longToken.access_token;
-        const expiresInSec =
-          typeof longToken.expires_in === 'number' && longToken.expires_in > 0
-            ? longToken.expires_in
-            : 60 * 24 * 60 * 60;
-        expiresAt = new Date(Date.now() + expiresInSec * 1000);
-      } catch (exchangeError) {
-        this.logger.warn(
-          `No se pudo intercambiar a long-lived token para producto ${productId}: ${
-            exchangeError instanceof Error ? exchangeError.message : String(exchangeError)
-          }`,
-        );
+      if (provider === 'instagram_login') {
+        await this.completeInstagramLoginOAuth(account, appSecret, redirectUri, cleanCode);
+      } else {
+        await this.completeFacebookOrUnifiedOAuth(account, appSecret, redirectUri, cleanCode);
       }
 
-      const profile = await fetchInstagramProfile(finalAccessToken);
-      const igUserId = String(profile.user_id || profile.id || shortToken.user_id);
-
-      account.igUserId = igUserId;
-      account.username = profile.username ?? null;
-      account.name = profile.name ?? null;
-      account.accountType = profile.account_type ?? null;
-      account.profilePictureUrl = profile.profile_picture_url ?? null;
-      account.accessTokenEnc = encryptSecret(finalAccessToken, masterSecret);
-      account.tokenExpiresAt = expiresAt;
-      account.scopes = shortToken.permissions || INSTAGRAM_DEFAULT_SCOPES.join(',');
-      account.connectionMode = 'oauth';
-      account.status = 'connected';
-      account.lastError = null;
-      account.connectedAt = new Date();
-
-      await this.accounts.save(account);
       return `${productUrl}?instagram=connected#instagram`;
     } catch (err) {
       const message =
@@ -299,6 +310,129 @@ export class ProductInstagramService {
     }
   }
 
+  private async completeInstagramLoginOAuth(
+    account: ProductInstagramAccountEntity,
+    appSecret: string,
+    redirectUri: string,
+    code: string,
+  ): Promise<void> {
+    const masterSecret = this.getMasterSecret();
+    const shortToken = await exchangeInstagramCodeForShortToken({
+      appId: account.appId!,
+      appSecret,
+      redirectUri,
+      code,
+    });
+
+    let finalAccessToken = shortToken.access_token;
+    let expiresAt: Date | null = new Date(Date.now() + 60 * 60 * 1000);
+
+    try {
+      const longToken = await exchangeInstagramLongLivedToken({
+        appSecret,
+        shortLivedToken: shortToken.access_token,
+      });
+      finalAccessToken = longToken.access_token;
+      const expiresInSec =
+        typeof longToken.expires_in === 'number' && longToken.expires_in > 0
+          ? longToken.expires_in
+          : 60 * 24 * 60 * 60;
+      expiresAt = new Date(Date.now() + expiresInSec * 1000);
+    } catch (exchangeError) {
+      this.logger.warn(
+        `No se pudo intercambiar a long-lived token IG: ${
+          exchangeError instanceof Error ? exchangeError.message : String(exchangeError)
+        }`,
+      );
+    }
+
+    const profile = await fetchInstagramProfile(finalAccessToken);
+    account.igUserId = String(profile.user_id || profile.id || shortToken.user_id);
+    account.username = profile.username ?? null;
+    account.name = profile.name ?? null;
+    account.accountType = profile.account_type ?? 'PROFESSIONAL';
+    account.profilePictureUrl = profile.profile_picture_url ?? null;
+    account.facebookPageId = null;
+    account.facebookPageName = null;
+    account.accessTokenEnc = encryptSecret(finalAccessToken, masterSecret);
+    account.tokenExpiresAt = expiresAt;
+    account.scopes = shortToken.permissions || INSTAGRAM_DEFAULT_SCOPES.join(',');
+    account.connectionMode = 'oauth';
+    account.status = 'connected';
+    account.lastError = null;
+    account.connectedAt = new Date();
+    await this.accounts.save(account);
+  }
+
+  private async completeFacebookOrUnifiedOAuth(
+    account: ProductInstagramAccountEntity,
+    appSecret: string,
+    redirectUri: string,
+    code: string,
+  ): Promise<void> {
+    const masterSecret = this.getMasterSecret();
+    const tokenRes = await exchangeFacebookCodeForToken({
+      appId: account.appId!,
+      appSecret,
+      redirectUri,
+      code,
+    });
+
+    let finalAccessToken = tokenRes.access_token;
+    let expiresAt: Date | null =
+      typeof tokenRes.expires_in === 'number' && tokenRes.expires_in > 0
+        ? new Date(Date.now() + tokenRes.expires_in * 1000)
+        : null;
+
+    // For standard Facebook Login, exchange short-lived user token for 60-day token
+    if (account.authProvider === 'facebook_login') {
+      try {
+        const longToken = await exchangeFacebookLongLivedToken({
+          appId: account.appId!,
+          appSecret,
+          shortLivedToken: tokenRes.access_token,
+        });
+        finalAccessToken = longToken.access_token;
+        const expiresInSec =
+          typeof longToken.expires_in === 'number' && longToken.expires_in > 0
+            ? longToken.expires_in
+            : 60 * 24 * 60 * 60;
+        expiresAt = new Date(Date.now() + expiresInSec * 1000);
+      } catch (exchangeError) {
+        this.logger.warn(
+          `No se pudo intercambiar a long-lived token FB (se usará token actual): ${
+            exchangeError instanceof Error ? exchangeError.message : String(exchangeError)
+          }`,
+        );
+      }
+    }
+
+    const discovered = await discoverInstagramAccountViaFacebook(finalAccessToken);
+    if (!discovered) {
+      throw new BadRequestException({
+        error:
+          'No se encontró ninguna cuenta profesional de Instagram vinculada a tus Páginas de Facebook autorizadas. Asegúrate de que tu Instagram sea cuenta Profesional (Business/Creator) y esté vinculada a una Página de Facebook.',
+        code: 'INSTAGRAM_ACCOUNT_NOT_FOUND',
+      });
+    }
+
+    account.igUserId = discovered.igUserId;
+    account.username = discovered.username;
+    account.name = discovered.name;
+    account.accountType = 'BUSINESS';
+    account.profilePictureUrl = discovered.profilePictureUrl;
+    account.facebookPageId = discovered.pageId;
+    account.facebookPageName = discovered.pageName;
+    account.accessTokenEnc = encryptSecret(finalAccessToken, masterSecret);
+    account.tokenExpiresAt = expiresAt;
+    account.scopes = FACEBOOK_INSTAGRAM_DEFAULT_SCOPES.join(',');
+    account.connectionMode = 'oauth';
+    account.status = 'connected';
+    account.lastError = null;
+    account.connectedAt = new Date();
+    await this.accounts.save(account);
+  }
+
   async connectManual(
     tenantId: string,
     productId: string,
@@ -306,19 +440,75 @@ export class ProductInstagramService {
   ): Promise<ProductInstagramStatusResponseDto> {
     await this.ensureOwnedProduct(tenantId, productId);
     const token = dto.accessToken.trim();
+    const account = await this.findOrCreateAccount(tenantId, productId);
+    const isIgDirectToken = token.startsWith('IG') || account.authProvider === 'instagram_login';
 
-    let profile;
-    try {
-      profile = await fetchInstagramProfile(token);
-    } catch (err) {
-      const message =
-        err instanceof InstagramGraphError
-          ? `Token rechazado por Instagram: ${err.message}`
-          : 'No se pudo validar el token con Instagram Graph API';
-      throw new BadRequestException({ error: message, code: 'INSTAGRAM_INVALID_TOKEN' });
+    let igUserId = '';
+    let username: string | null = null;
+    let name: string | null = null;
+    let accountType: string | null = 'BUSINESS';
+    let profilePictureUrl: string | null = null;
+    let pageId: string | null = null;
+    let pageName: string | null = null;
+    let resolvedProvider: InstagramAuthProvider = account.authProvider ?? 'facebook_login';
+
+    if (isIgDirectToken) {
+      try {
+        const profile = await fetchInstagramProfile(token);
+        igUserId = String(profile.user_id || profile.id || dto.igUserId?.trim() || '');
+        username = profile.username ?? null;
+        name = profile.name ?? null;
+        accountType = profile.account_type ?? 'PROFESSIONAL';
+        profilePictureUrl = profile.profile_picture_url ?? null;
+        resolvedProvider = 'instagram_login';
+      } catch (err) {
+        const message =
+          err instanceof InstagramGraphError
+            ? `Token rechazado por Instagram: ${err.message}`
+            : 'No se pudo validar el token con Instagram Graph API';
+        throw new BadRequestException({ error: message, code: 'INSTAGRAM_INVALID_TOKEN' });
+      }
+    } else {
+      // Meta / Facebook Graph API token (from Graph API Explorer or Facebook Login)
+      try {
+        if (dto.igUserId?.trim()) {
+          const profile = await fetchFacebookInstagramProfileById({
+            igUserId: dto.igUserId.trim(),
+            accessToken: token,
+          });
+          igUserId = String(profile.id || dto.igUserId.trim());
+          username = profile.username ?? null;
+          name = profile.name ?? null;
+          profilePictureUrl = profile.profile_picture_url ?? null;
+        } else {
+          const discovered = await discoverInstagramAccountViaFacebook(token);
+          if (!discovered) {
+            throw new BadRequestException({
+              error:
+                'El token es válido pero no se encontró una cuenta profesional de Instagram vinculada a tus Páginas de Facebook. Verifica los permisos pages_show_list e instagram_basic o ingresa el Instagram User ID manualmente.',
+              code: 'INSTAGRAM_ACCOUNT_NOT_FOUND',
+            });
+          }
+          igUserId = discovered.igUserId;
+          username = discovered.username;
+          name = discovered.name;
+          profilePictureUrl = discovered.profilePictureUrl;
+          pageId = discovered.pageId;
+          pageName = discovered.pageName;
+        }
+        if (resolvedProvider === 'instagram_login') {
+          resolvedProvider = 'facebook_login';
+        }
+      } catch (err) {
+        if (err instanceof BadRequestException) throw err;
+        const message =
+          err instanceof InstagramGraphError
+            ? `Token rechazado por Meta Graph API: ${err.message}`
+            : 'No se pudo validar el token con Meta Graph API';
+        throw new BadRequestException({ error: message, code: 'INSTAGRAM_INVALID_TOKEN' });
+      }
     }
 
-    const igUserId = String(profile.user_id || profile.id || dto.igUserId?.trim() || '');
     if (!igUserId) {
       throw new BadRequestException({
         error: 'No se pudo obtener el ID de usuario de Instagram desde el token proporcionado.',
@@ -326,16 +516,20 @@ export class ProductInstagramService {
       });
     }
 
-    const account = await this.findOrCreateAccount(tenantId, productId);
+    account.authProvider = resolvedProvider;
     account.igUserId = igUserId;
-    account.username = profile.username ?? null;
-    account.name = profile.name ?? null;
-    account.accountType = profile.account_type ?? null;
-    account.profilePictureUrl = profile.profile_picture_url ?? null;
+    account.username = username;
+    account.name = name;
+    account.accountType = accountType;
+    account.profilePictureUrl = profilePictureUrl;
+    account.facebookPageId = pageId;
+    account.facebookPageName = pageName;
     account.accessTokenEnc = encryptSecret(token, this.getMasterSecret());
-    // Manual tokens (from Meta App Dashboard) are usually 60-day long-lived tokens
     account.tokenExpiresAt = new Date(Date.now() + 60 * 24 * 60 * 60 * 1000);
-    account.scopes = INSTAGRAM_DEFAULT_SCOPES.join(',');
+    account.scopes =
+      resolvedProvider === 'instagram_login'
+        ? INSTAGRAM_DEFAULT_SCOPES.join(',')
+        : FACEBOOK_INSTAGRAM_DEFAULT_SCOPES.join(',');
     account.connectionMode = 'manual';
     account.status = 'connected';
     account.lastError = null;
@@ -362,31 +556,44 @@ export class ProductInstagramService {
     const currentToken = decryptSecret(account.accessTokenEnc, masterSecret);
 
     try {
-      const refreshed = await refreshInstagramLongLivedToken(currentToken);
-      const expiresInSec =
-        typeof refreshed.expires_in === 'number' && refreshed.expires_in > 0
-          ? refreshed.expires_in
-          : 60 * 24 * 60 * 60;
+      let nextToken = currentToken;
+      let expiresInSec = 60 * 24 * 60 * 60;
 
-      account.accessTokenEnc = encryptSecret(refreshed.access_token, masterSecret);
+      if (account.authProvider === 'instagram_login') {
+        const refreshed = await refreshInstagramLongLivedToken(currentToken);
+        nextToken = refreshed.access_token;
+        if (typeof refreshed.expires_in === 'number' && refreshed.expires_in > 0) {
+          expiresInSec = refreshed.expires_in;
+        }
+      } else {
+        if (!account.appId || !account.appSecretEnc) {
+          throw new BadRequestException({
+            error:
+              'Guarda el App ID y App Secret del producto para poder renovar el token de Facebook Login.',
+            code: 'INSTAGRAM_APP_NOT_CONFIGURED',
+          });
+        }
+        const appSecret = decryptSecret(account.appSecretEnc, masterSecret);
+        const refreshed = await exchangeFacebookLongLivedToken({
+          appId: account.appId,
+          appSecret,
+          shortLivedToken: currentToken,
+        });
+        nextToken = refreshed.access_token;
+        if (typeof refreshed.expires_in === 'number' && refreshed.expires_in > 0) {
+          expiresInSec = refreshed.expires_in;
+        }
+      }
+
+      account.accessTokenEnc = encryptSecret(nextToken, masterSecret);
       account.tokenExpiresAt = new Date(Date.now() + expiresInSec * 1000);
       account.status = 'connected';
       account.lastError = null;
 
-      try {
-        const profile = await fetchInstagramProfile(refreshed.access_token);
-        if (profile.username) account.username = profile.username;
-        if (profile.name !== undefined) account.name = profile.name ?? null;
-        if (profile.profile_picture_url !== undefined) {
-          account.profilePictureUrl = profile.profile_picture_url ?? null;
-        }
-      } catch {
-        // Non-blocking profile sync
-      }
-
       const saved = await this.accounts.save(account);
       return this.toStatusResponse(productId, saved);
     } catch (err) {
+      if (err instanceof BadRequestException) throw err;
       const message =
         err instanceof Error ? err.message : 'No se pudo renovar el token de Instagram';
       account.lastError = message;
@@ -414,6 +621,8 @@ export class ProductInstagramService {
     account.name = null;
     account.accountType = null;
     account.profilePictureUrl = null;
+    account.facebookPageId = null;
+    account.facebookPageName = null;
     account.accessTokenEnc = null;
     account.tokenExpiresAt = null;
     account.scopes = null;
@@ -424,6 +633,7 @@ export class ProductInstagramService {
     if (clearAppConfig) {
       account.appId = null;
       account.appSecretEnc = null;
+      account.loginConfigId = null;
     }
 
     const saved = await this.accounts.save(account);
@@ -468,6 +678,7 @@ export class ProductInstagramService {
     account: ProductInstagramAccountEntity;
     accessToken: string;
     igUserId: string;
+    apiBase: string;
   }> {
     const account = await this.accounts.findOne({ where: { tenantId, productId } });
     if (!account || account.status !== 'connected' || !account.accessTokenEnc || !account.igUserId) {
@@ -489,21 +700,37 @@ export class ProductInstagramService {
     const masterSecret = this.getMasterSecret();
     let accessToken = decryptSecret(account.accessTokenEnc, masterSecret);
 
-    // Proactively refresh long-lived token if expiring within 7 days
     if (
       account.tokenExpiresAt &&
       account.tokenExpiresAt.getTime() - Date.now() < SEVEN_DAYS_MS
     ) {
       try {
-        const refreshed = await refreshInstagramLongLivedToken(accessToken);
-        accessToken = refreshed.access_token;
-        const expiresInSec =
-          typeof refreshed.expires_in === 'number' && refreshed.expires_in > 0
-            ? refreshed.expires_in
-            : 60 * 24 * 60 * 60;
-        account.accessTokenEnc = encryptSecret(accessToken, masterSecret);
-        account.tokenExpiresAt = new Date(Date.now() + expiresInSec * 1000);
-        await this.accounts.save(account);
+        if (account.authProvider === 'instagram_login') {
+          const refreshed = await refreshInstagramLongLivedToken(accessToken);
+          accessToken = refreshed.access_token;
+          const expiresInSec =
+            typeof refreshed.expires_in === 'number' && refreshed.expires_in > 0
+              ? refreshed.expires_in
+              : 60 * 24 * 60 * 60;
+          account.accessTokenEnc = encryptSecret(accessToken, masterSecret);
+          account.tokenExpiresAt = new Date(Date.now() + expiresInSec * 1000);
+          await this.accounts.save(account);
+        } else if (account.appId && account.appSecretEnc) {
+          const appSecret = decryptSecret(account.appSecretEnc, masterSecret);
+          const refreshed = await exchangeFacebookLongLivedToken({
+            appId: account.appId,
+            appSecret,
+            shortLivedToken: accessToken,
+          });
+          accessToken = refreshed.access_token;
+          const expiresInSec =
+            typeof refreshed.expires_in === 'number' && refreshed.expires_in > 0
+              ? refreshed.expires_in
+              : 60 * 24 * 60 * 60;
+          account.accessTokenEnc = encryptSecret(accessToken, masterSecret);
+          account.tokenExpiresAt = new Date(Date.now() + expiresInSec * 1000);
+          await this.accounts.save(account);
+        }
       } catch (err) {
         this.logger.warn(
           `Auto-refresh falló antes de publicar (se usará token vigente): ${
@@ -513,7 +740,12 @@ export class ProductInstagramService {
       }
     }
 
-    return { account, accessToken, igUserId: account.igUserId };
+    return {
+      account,
+      accessToken,
+      igUserId: account.igUserId,
+      apiBase: this.resolveGraphBase(account.authProvider),
+    };
   }
 
   async recordPublishSuccess(account: ProductInstagramAccountEntity): Promise<void> {

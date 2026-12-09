@@ -293,12 +293,17 @@ export interface UpdateBrandVisualKitPayload {
 
 export type InstagramConnectionMode = 'oauth' | 'manual';
 export type InstagramAccountStatus = 'disconnected' | 'connected' | 'token_expired' | 'error';
+export type InstagramAuthProvider = 'facebook_login' | 'unified_login' | 'instagram_login';
 
 export interface ProductInstagramStatus {
   productId: string;
   connected: boolean;
   status: InstagramAccountStatus;
   connectionMode: InstagramConnectionMode;
+  authProvider: InstagramAuthProvider;
+  loginConfigId: string | null;
+  facebookPageId: string | null;
+  facebookPageName: string | null;
   appId: string | null;
   hasAppSecret: boolean;
   appConfigured: boolean;
@@ -318,6 +323,8 @@ export interface ProductInstagramStatus {
 export interface UpdateProductInstagramAppConfigPayload {
   appId: string;
   appSecret?: string;
+  authProvider?: InstagramAuthProvider;
+  loginConfigId?: string;
 }
 
 export interface ConnectProductInstagramManualPayload {

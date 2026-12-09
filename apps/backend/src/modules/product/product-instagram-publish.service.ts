@@ -95,7 +95,7 @@ export class ProductInstagramPublishService {
       });
     }
 
-    const { account, accessToken, igUserId } =
+    const { account, accessToken, igUserId, apiBase } =
       await this.instagramService.getUsableCredentials(tenantId, content.productId);
 
     const mediaAssets = await this.resolveMediaAssets(tenantId, version.assets);
@@ -118,7 +118,7 @@ export class ProductInstagramPublishService {
 
       if (imageDestination === 'story') {
         mediaFormat = 'story';
-        creationId = await this.createStoryContainer(igUserId, accessToken, mediaAssets[0]);
+        creationId = await this.createStoryContainer(igUserId, accessToken, mediaAssets[0], apiBase);
       } else if (visualFormat === 'carousel' && mediaAssets.length >= 2) {
         mediaFormat = 'carousel';
         creationId = await this.createCarouselContainer(
@@ -126,6 +126,7 @@ export class ProductInstagramPublishService {
           accessToken,
           mediaAssets.slice(0, INSTAGRAM_MAX_CAROUSEL_ITEMS),
           caption,
+          apiBase,
         );
       } else if (
         mediaAssets[0].isVideo ||
@@ -138,6 +139,7 @@ export class ProductInstagramPublishService {
           accessToken,
           mediaAssets[0],
           caption,
+          apiBase,
         );
       } else {
         mediaFormat = 'feed_image';
@@ -146,6 +148,7 @@ export class ProductInstagramPublishService {
           accessToken,
           mediaAssets[0],
           caption,
+          apiBase,
         );
       }
 
@@ -153,11 +156,13 @@ export class ProductInstagramPublishService {
         igUserId,
         creationId,
         accessToken,
+        apiBase,
       });
 
       const permalink = await fetchInstagramMediaPermalink({
         mediaId: published.id,
         accessToken,
+        apiBase,
       });
 
       const publishedAt = new Date();
@@ -198,16 +203,18 @@ export class ProductInstagramPublishService {
     accessToken: string,
     media: ResolvedMediaAsset,
     caption: string,
+    apiBase: string,
   ): Promise<string> {
     const { id } = await createInstagramMediaContainer({
       igUserId,
       accessToken,
+      apiBase,
       payload: {
         image_url: media.url,
         ...(caption ? { caption } : {}),
       },
     });
-    await this.waitForContainerReady(id, accessToken, IMAGE_CONTAINER_MAX_POLLS);
+    await this.waitForContainerReady(id, accessToken, IMAGE_CONTAINER_MAX_POLLS, apiBase);
     return id;
   }
 
@@ -215,6 +222,7 @@ export class ProductInstagramPublishService {
     igUserId: string,
     accessToken: string,
     media: ResolvedMediaAsset,
+    apiBase: string,
   ): Promise<string> {
     const payload: Record<string, string | boolean> = {
       media_type: 'STORIES',
@@ -223,12 +231,14 @@ export class ProductInstagramPublishService {
     const { id } = await createInstagramMediaContainer({
       igUserId,
       accessToken,
+      apiBase,
       payload,
     });
     await this.waitForContainerReady(
       id,
       accessToken,
       media.isVideo ? VIDEO_CONTAINER_MAX_POLLS : IMAGE_CONTAINER_MAX_POLLS,
+      apiBase,
     );
     return id;
   }
@@ -238,17 +248,19 @@ export class ProductInstagramPublishService {
     accessToken: string,
     media: ResolvedMediaAsset,
     caption: string,
+    apiBase: string,
   ): Promise<string> {
     const { id } = await createInstagramMediaContainer({
       igUserId,
       accessToken,
+      apiBase,
       payload: {
         media_type: 'REELS',
         video_url: media.url,
         ...(caption ? { caption } : {}),
       },
     });
-    await this.waitForContainerReady(id, accessToken, VIDEO_CONTAINER_MAX_POLLS);
+    await this.waitForContainerReady(id, accessToken, VIDEO_CONTAINER_MAX_POLLS, apiBase);
     return id;
   }
 
@@ -257,6 +269,7 @@ export class ProductInstagramPublishService {
     accessToken: string,
     items: ResolvedMediaAsset[],
     caption: string,
+    apiBase: string,
   ): Promise<string> {
     const childIds: string[] = [];
 
@@ -270,12 +283,14 @@ export class ProductInstagramPublishService {
       const child = await createInstagramMediaContainer({
         igUserId,
         accessToken,
+        apiBase,
         payload,
       });
       await this.waitForContainerReady(
         child.id,
         accessToken,
         item.isVideo ? VIDEO_CONTAINER_MAX_POLLS : IMAGE_CONTAINER_MAX_POLLS,
+        apiBase,
       );
       childIds.push(child.id);
     }
@@ -283,13 +298,14 @@ export class ProductInstagramPublishService {
     const parent = await createInstagramMediaContainer({
       igUserId,
       accessToken,
+      apiBase,
       payload: {
         media_type: 'CAROUSEL',
         children: childIds.join(','),
         ...(caption ? { caption } : {}),
       },
     });
-    await this.waitForContainerReady(parent.id, accessToken, IMAGE_CONTAINER_MAX_POLLS);
+    await this.waitForContainerReady(parent.id, accessToken, IMAGE_CONTAINER_MAX_POLLS, apiBase);
     return parent.id;
   }
 
@@ -297,9 +313,10 @@ export class ProductInstagramPublishService {
     containerId: string,
     accessToken: string,
     maxPolls: number,
+    apiBase: string,
   ): Promise<void> {
     for (let attempt = 0; attempt < maxPolls; attempt += 1) {
-      const status = await getInstagramContainerStatus({ containerId, accessToken });
+      const status = await getInstagramContainerStatus({ containerId, accessToken, apiBase });
       const code = status.status_code;
       if (code === 'FINISHED' || code === 'PUBLISHED') {
         return;

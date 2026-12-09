@@ -1,6 +1,7 @@
-import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import type {
   InstagramAccountStatus,
+  InstagramAuthProvider,
   InstagramConnectionMode,
 } from '../infrastructure/typeorm/product-instagram-account.entity';
 
@@ -15,6 +16,15 @@ export class UpdateProductInstagramAppConfigDto {
   @MinLength(8)
   @MaxLength(256)
   appSecret?: string;
+
+  @IsOptional()
+  @IsIn(['facebook_login', 'unified_login', 'instagram_login'])
+  authProvider?: InstagramAuthProvider;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  loginConfigId?: string;
 }
 
 export class ConnectProductInstagramManualDto {
@@ -34,6 +44,10 @@ export class ProductInstagramStatusResponseDto {
   connected!: boolean;
   status!: InstagramAccountStatus;
   connectionMode!: InstagramConnectionMode;
+  authProvider!: InstagramAuthProvider;
+  loginConfigId!: string | null;
+  facebookPageId!: string | null;
+  facebookPageName!: string | null;
   appId!: string | null;
   hasAppSecret!: boolean;
   appConfigured!: boolean;

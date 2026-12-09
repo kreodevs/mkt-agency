@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertTriangle,
   CheckCircle2,
   Copy,
   ExternalLink,
@@ -8,10 +9,10 @@ import {
   KeyRound,
   RefreshCw,
   Unlink,
-  AlertTriangle,
 } from 'lucide-react';
 import { Button } from '@/components/atoms/Button';
 import { InputText } from '@/components/atoms/InputText';
+import { Select } from '@/components/atoms/Select';
 import { StatusPill } from '@/components/atoms/StatusPill';
 import { Card } from '@/components/molecules/Card';
 import { toast } from '@/components/molecules/Sonner';
@@ -24,10 +25,26 @@ import {
   startProductInstagramOAuth,
   updateProductInstagramAppConfig,
 } from '@/services/products';
+import type { InstagramAuthProvider } from '@/types/product';
 
 interface ProductInstagramPanelProps {
   productId: string;
 }
+
+const PROVIDER_OPTIONS: Array<{ value: InstagramAuthProvider; label: string }> = [
+  {
+    value: 'facebook_login',
+    label: 'Instagram API with Facebook Login (Meta App + Página vinculada)',
+  },
+  {
+    value: 'unified_login',
+    label: 'Instagram API with Unified Login (Meta App + Config ID)',
+  },
+  {
+    value: 'instagram_login',
+    label: 'Instagram API with Instagram Login (sin Página de Facebook)',
+  },
+];
 
 function formatDate(iso: string | null): string {
   if (!iso) return '—';
@@ -49,8 +66,10 @@ export function ProductInstagramPanel({ productId }: ProductInstagramPanelProps)
     enabled: Boolean(productId),
   });
 
+  const [authProvider, setAuthProvider] = useState<InstagramAuthProvider>('facebook_login');
   const [appId, setAppId] = useState('');
   const [appSecret, setAppSecret] = useState('');
+  const [loginConfigId, setLoginConfigId] = useState('');
   const [showManualForm, setShowManualForm] = useState(false);
   const [manualToken, setManualToken] = useState('');
   const [manualIgUserId, setManualIgUserId] = useState('');
@@ -58,7 +77,9 @@ export function ProductInstagramPanel({ productId }: ProductInstagramPanelProps)
   useEffect(() => {
     const data = statusQuery.data;
     if (!data) return;
+    setAuthProvider(data.authProvider ?? 'facebook_login');
     setAppId(data.appId ?? '');
+    setLoginConfigId(data.loginConfigId ?? '');
   }, [statusQuery.data]);
 
   const invalidate = () => {
@@ -69,13 +90,15 @@ export function ProductInstagramPanel({ productId }: ProductInstagramPanelProps)
   const saveAppConfigMutation = useMutation({
     mutationFn: () =>
       updateProductInstagramAppConfig(productId, {
+        authProvider,
         appId: appId.trim(),
         ...(appSecret.trim() ? { appSecret: appSecret.trim() } : {}),
+        loginConfigId: loginConfigId.trim(),
       }),
     onSuccess: () => {
       setAppSecret('');
       invalidate();
-      toast.success('Credenciales de Instagram App guardadas');
+      toast.success('Credenciales de Meta/Instagram App guardadas');
     },
     onError: (error) => {
       toast.error(
@@ -149,11 +172,15 @@ export function ProductInstagramPanel({ productId }: ProductInstagramPanelProps)
   const onSaveAppConfig = (event: FormEvent) => {
     event.preventDefault();
     if (!appId.trim()) {
-      toast.error('Ingresa el Instagram App ID');
+      toast.error('Ingresa el App ID');
       return;
     }
     if (!data?.hasAppSecret && !appSecret.trim()) {
-      toast.error('Ingresa el Instagram App Secret');
+      toast.error('Ingresa el App Secret');
+      return;
+    }
+    if (authProvider === 'unified_login' && !loginConfigId.trim()) {
+      toast.error('Unified Login requiere el Config ID de Facebook Login for Business');
       return;
     }
     saveAppConfigMutation.mutate();
@@ -162,7 +189,7 @@ export function ProductInstagramPanel({ productId }: ProductInstagramPanelProps)
   const onConnectManual = (event: FormEvent) => {
     event.preventDefault();
     if (!manualToken.trim()) {
-      toast.error('Ingresa un Access Token válido de Instagram');
+      toast.error('Ingresa un Access Token válido de Meta/Instagram');
       return;
     }
     manualConnectMutation.mutate();
@@ -204,6 +231,13 @@ export function ProductInstagramPanel({ productId }: ProductInstagramPanelProps)
     );
   };
 
+  const providerHelperText =
+    authProvider === 'facebook_login'
+      ? 'En Meta for Developers → App settings → Basic copia tu App ID y App Secret. En Facebook Login for Business → Settings agrega la Redirect URI de abajo.'
+      : authProvider === 'unified_login'
+        ? 'En Meta for Developers → App settings → Basic copia App ID y App Secret, y desde API setup with Unified login / Configurations copia el Config ID.'
+        : 'En Meta for Developers → Instagram → API setup with Instagram login copia el Instagram App ID y App Secret y agrega la Redirect URI.';
+
   return (
     <Card title="Instagram del producto">
       <div className="space-y-5">
@@ -211,11 +245,12 @@ export function ProductInstagramPanel({ productId }: ProductInstagramPanelProps)
           Conecta la cuenta profesional (Business o Creator) de Instagram para este producto y
           publica piezas aprobadas con un clic desde la bandeja.
         </p>
+
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Instagram className="h-5 w-5 text-[var(--primary)]" />
             <span className="text-sm font-medium text-[var(--foreground)]">
-              Instagram API with Instagram Login
+              Instagram Platform
             </span>
             {statusPill()}
           </div>
@@ -278,6 +313,11 @@ export function ProductInstagramPanel({ productId }: ProductInstagramPanelProps)
               {data.name && (
                 <p className="text-xs text-[var(--foreground-muted)]">{data.name}</p>
               )}
+              {data.facebookPageName && (
+                <p className="text-xs text-[var(--foreground-muted)]">
+                  Página vinculada: {data.facebookPageName}
+                </p>
+              )}
               <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--foreground-muted)]">
                 <span>Conectada: {formatDate(data.connectedAt)}</span>
                 <span>Expira: {formatDate(data.tokenExpiresAt)}</span>
@@ -294,25 +334,28 @@ export function ProductInstagramPanel({ productId }: ProductInstagramPanelProps)
           </div>
         )}
 
-        {/* Per-product Meta/Instagram App credentials */}
         <form
           onSubmit={onSaveAppConfig}
           className="space-y-4 rounded-[var(--radius-md)] border border-[var(--border)] p-4"
         >
           <div>
             <h4 className="text-sm font-semibold text-[var(--foreground)]">
-              1. Credenciales de Instagram App (por producto)
+              1. Credenciales de Meta / Instagram App (por producto)
             </h4>
-            <p className="mt-0.5 text-xs text-[var(--foreground-muted)]">
-              En Meta for Developers → Instagram → API setup with Instagram login, obtén tu
-              Instagram App ID y App Secret y agrega la Redirect URI de abajo.
-            </p>
+            <p className="mt-0.5 text-xs text-[var(--foreground-muted)]">{providerHelperText}</p>
           </div>
+
+          <Select
+            label="Flujo de conexión"
+            value={authProvider}
+            onChange={(e) => setAuthProvider(e.target.value as InstagramAuthProvider)}
+            options={PROVIDER_OPTIONS}
+          />
 
           {data?.redirectUri && (
             <div className="space-y-1">
               <label className="text-xs font-medium text-[var(--foreground)]">
-                OAuth Redirect URI (copiar en Meta Developers)
+                Valid OAuth Redirect URI (copiar en Meta Developers)
               </label>
               <div className="flex items-center gap-2">
                 <input
@@ -337,7 +380,7 @@ export function ProductInstagramPanel({ productId }: ProductInstagramPanelProps)
 
           <div className="grid gap-3 sm:grid-cols-2">
             <InputText
-              label="Instagram App ID"
+              label={authProvider === 'instagram_login' ? 'Instagram App ID' : 'Meta App ID'}
               placeholder="Ej. 123456789012345"
               value={appId}
               onChange={(e) => setAppId(e.target.value)}
@@ -345,18 +388,36 @@ export function ProductInstagramPanel({ productId }: ProductInstagramPanelProps)
             <InputText
               label={
                 data?.hasAppSecret
-                  ? 'Instagram App Secret (guardado — deja vacío para conservar)'
-                  : 'Instagram App Secret'
+                  ? 'App Secret (guardado — deja vacío para conservar)'
+                  : 'App Secret'
               }
               type="password"
-              placeholder={data?.hasAppSecret ? '••••••••••••••••' : 'App Secret de Instagram'}
+              placeholder={data?.hasAppSecret ? '••••••••••••••••' : 'App Secret'}
               value={appSecret}
               onChange={(e) => setAppSecret(e.target.value)}
             />
           </div>
 
+          {authProvider !== 'instagram_login' && (
+            <InputText
+              label={
+                authProvider === 'unified_login'
+                  ? 'Configuration ID (obligatorio en Unified Login)'
+                  : 'Configuration ID (opcional — solo si creaste una configuración en Facebook Login for Business)'
+              }
+              placeholder="Ej. 987654321098765"
+              value={loginConfigId}
+              onChange={(e) => setLoginConfigId(e.target.value)}
+            />
+          )}
+
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="submit" size="sm" variant="outline" loading={saveAppConfigMutation.isPending}>
+            <Button
+              type="submit"
+              size="sm"
+              variant="outline"
+              loading={saveAppConfigMutation.isPending}
+            >
               Guardar credenciales
             </Button>
             <Button
@@ -373,13 +434,12 @@ export function ProductInstagramPanel({ productId }: ProductInstagramPanelProps)
           </div>
         </form>
 
-        {/* Manual token fallback for testing / dev */}
         <div className="rounded-[var(--radius-md)] border border-dashed border-[var(--border)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <KeyRound className="h-4 w-4 text-[var(--foreground-muted)]" />
               <span className="text-xs font-medium text-[var(--foreground)]">
-                Conexión manual con Access Token (pruebas / desarrollo)
+                Conexión manual con Access Token (Graph API Explorer / pruebas)
               </span>
             </div>
             <Button
@@ -395,29 +455,25 @@ export function ProductInstagramPanel({ productId }: ProductInstagramPanelProps)
           {showManualForm && (
             <form onSubmit={onConnectManual} className="mt-3 space-y-3">
               <p className="text-xs text-[var(--foreground-muted)]">
-                Puedes generar un token de prueba directamente desde el panel de Meta Developers
-                (Instagram API with Instagram Login → Generate Token). El sistema validará la cuenta
-                en vivo antes de guardarlo cifrado.
+                Puedes generar un token de prueba desde Graph API Explorer con los permisos
+                instagram_basic, instagram_content_publish y pages_show_list. El sistema detectará
+                automáticamente la cuenta profesional vinculada y guardará el token cifrado.
               </p>
               <InputText
-                label="Instagram Access Token"
+                label="Meta / Instagram Access Token"
                 type="password"
-                placeholder="IGAA..."
+                placeholder="EAA... o IGAA..."
                 value={manualToken}
                 onChange={(e) => setManualToken(e.target.value)}
                 required
               />
               <InputText
-                label="Instagram User ID (opcional — se detecta automáticamente)"
+                label="Instagram Business Account ID (opcional — se detecta automáticamente)"
                 placeholder="Ej. 17841400000000000"
                 value={manualIgUserId}
                 onChange={(e) => setManualIgUserId(e.target.value)}
               />
-              <Button
-                type="submit"
-                size="sm"
-                loading={manualConnectMutation.isPending}
-              >
+              <Button type="submit" size="sm" loading={manualConnectMutation.isPending}>
                 Validar y conectar cuenta
               </Button>
             </form>

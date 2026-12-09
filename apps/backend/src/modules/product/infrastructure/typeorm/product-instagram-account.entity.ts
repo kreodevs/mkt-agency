@@ -9,6 +9,7 @@ import {
 
 export type InstagramConnectionMode = 'oauth' | 'manual';
 export type InstagramAccountStatus = 'disconnected' | 'connected' | 'token_expired' | 'error';
+export type InstagramAuthProvider = 'facebook_login' | 'unified_login' | 'instagram_login';
 
 @Entity({ name: 'product_instagram_accounts' })
 @Index(['tenantId', 'productId'], { unique: true })
@@ -27,6 +28,18 @@ export class ProductInstagramAccountEntity {
 
   @Column({ name: 'app_secret_enc', type: 'text', nullable: true })
   appSecretEnc!: string | null;
+
+  @Column({ name: 'auth_provider', type: 'varchar', length: 32, default: 'facebook_login' })
+  authProvider!: InstagramAuthProvider;
+
+  @Column({ name: 'login_config_id', type: 'varchar', length: 128, nullable: true })
+  loginConfigId!: string | null;
+
+  @Column({ name: 'facebook_page_id', type: 'varchar', length: 128, nullable: true })
+  facebookPageId!: string | null;
+
+  @Column({ name: 'facebook_page_name', type: 'varchar', length: 255, nullable: true })
+  facebookPageName!: string | null;
 
   @Column({ name: 'ig_user_id', type: 'varchar', length: 128, nullable: true })
   igUserId!: string | null;
