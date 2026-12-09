@@ -1,7 +1,9 @@
 import { FormEvent, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
+  BookOpen,
   CheckCircle2,
   Copy,
   ExternalLink,
@@ -254,32 +256,40 @@ export function ProductInstagramPanel({ productId }: ProductInstagramPanelProps)
             </span>
             {statusPill()}
           </div>
-          {data?.connected && (
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                loading={refreshTokenMutation.isPending}
-                onClick={() => refreshTokenMutation.mutate()}
-                className="gap-1.5"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                Renovar token
+          <div className="flex flex-wrap gap-2">
+            <Link to={`/products/${productId}/instagram-guide`}>
+              <Button type="button" size="sm" variant="outline" className="gap-1.5">
+                <BookOpen className="h-3.5 w-3.5" />
+                Manual de conexión
               </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                loading={disconnectMutation.isPending}
-                onClick={() => disconnectMutation.mutate()}
-                className="gap-1.5"
-              >
-                <Unlink className="h-3.5 w-3.5" />
-                Desconectar
-              </Button>
-            </div>
-          )}
+            </Link>
+            {data?.connected && (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  loading={refreshTokenMutation.isPending}
+                  onClick={() => refreshTokenMutation.mutate()}
+                  className="gap-1.5"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Renovar token
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  loading={disconnectMutation.isPending}
+                  onClick={() => disconnectMutation.mutate()}
+                  className="gap-1.5"
+                >
+                  <Unlink className="h-3.5 w-3.5" />
+                  Desconectar
+                </Button>
+              </>
+            )}
+          </div>
         </div>
 
         {data?.connected && (

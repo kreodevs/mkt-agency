@@ -22,6 +22,9 @@ const ProductOnboardingWizardPage = lazy(
 );
 const ProductDetailPage = lazy(() => import('@/pages/products/ProductDetailPage'));
 const ProductMediaKitPage = lazy(() => import('@/pages/products/ProductMediaKitPage'));
+const ProductInstagramManualPage = lazy(
+  () => import('@/pages/products/ProductInstagramManualPage'),
+);
 const ProductCreateWithAiPage = lazy(() => import('@/pages/products/ProductCreateWithAiPage'));
 const CampaignListPage = lazy(() => import('@/pages/campaigns/CampaignListPage'));
 const CampaignCreatePage = lazy(() => import('@/pages/campaigns/CampaignCreatePage'));
@@ -130,6 +133,8 @@ export function AppRouter() {
             <Route path="/products/create-with-ai" element={<ProductCreateWithAiPage />} />
             <Route path="/products/:id/onboarding" element={<ProductOnboardingWizardPage />} />
             <Route path="/products/:id/media-kit" element={<ProductMediaKitPage />} />
+            <Route path="/products/:id/instagram-guide" element={<ProductInstagramManualPage />} />
+            <Route path="/ayuda/conectar-instagram" element={<ProductInstagramManualPage />} />
             <Route path="/products/:id" element={<ProductDetailPage />} />
             <Route path="/agency/activity" element={<AgencyActivityPage />} />
             <Route path="/agency/performance" element={<AgencyPerformancePage />} />

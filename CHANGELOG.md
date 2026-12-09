@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.6.2] — 2026-12-08
+
+### Added
+
+- **Manual interactivo de conexión de cuentas de Instagram accesible desde la UI**:
+  - Nueva página `ProductInstagramManualPage.tsx` disponible en `/products/:id/instagram-guide` y `/ayuda/conectar-instagram` con valores dinámicos copiables (`Valid OAuth Redirect URI` y `App Domain`), guía paso a paso en Meta for Developers (Facebook Login, Unified Login y token manual), manejo de múltiples cuentas por producto, flujo de publicación con aprobación humana y solución de problemas frecuentes.
+  - Acceso directo desde el botón **Manual de conexión** en `ProductInstagramPanel.tsx` y el enlace **Ver manual** en `InboxArtPublishBar.tsx`.
+
 ## [0.6.1] — 2026-12-08
 
 ### Added

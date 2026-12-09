@@ -41,12 +41,21 @@ export function InboxArtPublishBar({ item }: InboxArtPublishBarProps) {
       <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-[var(--foreground-muted)]">
         <span>Listo para copiar y pegar manualmente.</span>
         {isInstagram && item.productId ? (
-          <Link
-            to={`/products/${item.productId}#instagram`}
-            className="text-[var(--primary)] underline-offset-2 hover:underline"
-          >
-            Conectar cuenta de Instagram en el producto
-          </Link>
+          <>
+            <Link
+              to={`/products/${item.productId}#instagram`}
+              className="text-[var(--primary)] underline-offset-2 hover:underline"
+            >
+              Conectar cuenta de Instagram en el producto
+            </Link>
+            <span aria-hidden="true">·</span>
+            <Link
+              to={`/products/${item.productId}/instagram-guide`}
+              className="text-[var(--foreground-muted)] underline-offset-2 hover:text-[var(--foreground)] hover:underline"
+            >
+              Ver manual
+            </Link>
+          </>
         ) : item.productId ? (
           <Link
             to={`/products/${item.productId}#publicacion-n8n`}
