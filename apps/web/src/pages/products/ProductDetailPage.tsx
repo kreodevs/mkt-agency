@@ -89,6 +89,9 @@ export default function ProductDetailPage() {
       toast.success('Cuenta de Instagram conectada correctamente');
       void queryClient.invalidateQueries({ queryKey: ['product-instagram', id] });
       void queryClient.invalidateQueries({ queryKey: ['publication-inbox'] });
+    } else if (igStatus === 'select') {
+      toast.message('Elige qué cuenta de Instagram quieres vincular a este producto');
+      void queryClient.invalidateQueries({ queryKey: ['product-instagram', id] });
     } else if (igStatus === 'error') {
       const reason = params.get('reason') || 'No se pudo completar la autorización con Instagram';
       toast.error(reason);

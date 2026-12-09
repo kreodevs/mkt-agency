@@ -1,5 +1,6 @@
 import { IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import type {
+  InstagramAccountCandidate,
   InstagramAccountStatus,
   InstagramAuthProvider,
   InstagramConnectionMode,
@@ -39,6 +40,13 @@ export class ConnectProductInstagramManualDto {
   igUserId?: string;
 }
 
+export class SelectProductInstagramAccountDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(128)
+  igUserId!: string;
+}
+
 export class ProductInstagramStatusResponseDto {
   productId!: string;
   connected!: boolean;
@@ -48,6 +56,7 @@ export class ProductInstagramStatusResponseDto {
   loginConfigId!: string | null;
   facebookPageId!: string | null;
   facebookPageName!: string | null;
+  availableAccounts!: InstagramAccountCandidate[];
   appId!: string | null;
   hasAppSecret!: boolean;
   appConfigured!: boolean;

@@ -251,14 +251,15 @@ export async function fetchFacebookInstagramProfileById(params: {
 }
 
 export interface DiscoverFacebookInstagramResult {
-  account: DiscoveredFacebookInstagramAccount | null;
+  accounts: DiscoveredFacebookInstagramAccount[];
   diagnostic: string | null;
 }
 
-export async function discoverInstagramAccountViaFacebook(
+export async function discoverInstagramAccountsViaFacebook(
   accessToken: string,
 ): Promise<DiscoverFacebookInstagramResult> {
   const diagnostics: string[] = [];
+  const discoveredMap = new Map<string, DiscoveredFacebookInstagramAccount>();
 
   // 1. Facebook Login: Pages linked to Instagram Business or Creator accounts
   try {
@@ -267,6 +268,7 @@ export async function discoverInstagramAccountViaFacebook(
       'fields',
       'id,name,instagram_business_account{id,username,name,profile_picture_url},connected_instagram_account{id,username,name,profile_picture_url}',
     );
+    pagesUrl.searchParams.set('limit', '100');
     pagesUrl.searchParams.set('access_token', accessToken);
     const pagesRes = await fetch(pagesUrl.toString(), { method: 'GET' });
     const pagesData = await parseInstagramResponse<{
@@ -289,33 +291,32 @@ export async function discoverInstagramAccountViaFacebook(
     }>(pagesRes);
 
     const pages = pagesData.data ?? [];
-    const match = pages.find((page) =>
-      Boolean(page.instagram_business_account?.id || page.connected_instagram_account?.id),
-    );
-    const ig = match?.instagram_business_account ?? match?.connected_instagram_account;
-    if (match && ig?.id) {
-      return {
-        account: {
+    for (const page of pages) {
+      const ig = page.instagram_business_account ?? page.connected_instagram_account;
+      if (!ig?.id) continue;
+      if (!discoveredMap.has(ig.id)) {
+        discoveredMap.set(ig.id, {
           igUserId: ig.id,
           username: ig.username ?? null,
           name: ig.name ?? null,
           profilePictureUrl: ig.profile_picture_url ?? null,
-          pageId: match.id,
-          pageName: match.name ?? null,
-        },
-        diagnostic: null,
-      };
+          pageId: page.id,
+          pageName: page.name ?? null,
+        });
+      }
     }
 
-    if (pages.length === 0) {
-      diagnostics.push(
-        'Meta devolvió 0 Páginas de Facebook en /me/accounts (verifica haber marcado tu Página en el diálogo de permisos y tener rol de Administrador).',
-      );
-    } else {
-      const names = pages.map((p) => p.name || p.id).join(', ');
-      diagnostics.push(
-        `Se encontraron ${pages.length} Página(s) (${names}), pero ninguna devolvió instagram_business_account ni connected_instagram_account (vincula tu cuenta profesional de Instagram a la Página en Instagram → Editar perfil → Página).`,
-      );
+    if (discoveredMap.size === 0) {
+      if (pages.length === 0) {
+        diagnostics.push(
+          'Meta devolvió 0 Páginas de Facebook en /me/accounts (verifica haber marcado tu Página en el diálogo de permisos y tener rol de Administrador).',
+        );
+      } else {
+        const names = pages.map((p) => p.name || p.id).join(', ');
+        diagnostics.push(
+          `Se encontraron ${pages.length} Página(s) (${names}), pero ninguna devolvió instagram_business_account ni connected_instagram_account (vincula tu cuenta profesional de Instagram a la Página en Instagram → Editar perfil → Página).`,
+        );
+      }
     }
   } catch (err) {
     diagnostics.push(
@@ -324,45 +325,46 @@ export async function discoverInstagramAccountViaFacebook(
   }
 
   // 2. Unified Login (SUAT): assigned_instagram_accounts
-  try {
-    const assignedUrl = new URL(
-      `${FACEBOOK_GRAPH_BASE}/${INSTAGRAM_API_VERSION}/me/assigned_instagram_accounts`,
-    );
-    assignedUrl.searchParams.set('fields', 'id,username,name,profile_picture_url');
-    assignedUrl.searchParams.set('access_token', accessToken);
-    const assignedRes = await fetch(assignedUrl.toString(), { method: 'GET' });
-    const assignedData = await parseInstagramResponse<{
-      data?: Array<{
-        id: string;
-        username?: string;
-        name?: string;
-        profile_picture_url?: string;
-      }>;
-    }>(assignedRes);
+  if (discoveredMap.size === 0) {
+    try {
+      const assignedUrl = new URL(
+        `${FACEBOOK_GRAPH_BASE}/${INSTAGRAM_API_VERSION}/me/assigned_instagram_accounts`,
+      );
+      assignedUrl.searchParams.set('fields', 'id,username,name,profile_picture_url');
+      assignedUrl.searchParams.set('limit', '100');
+      assignedUrl.searchParams.set('access_token', accessToken);
+      const assignedRes = await fetch(assignedUrl.toString(), { method: 'GET' });
+      const assignedData = await parseInstagramResponse<{
+        data?: Array<{
+          id: string;
+          username?: string;
+          name?: string;
+          profile_picture_url?: string;
+        }>;
+      }>(assignedRes);
 
-    const first = assignedData.data?.[0];
-    if (first?.id) {
-      return {
-        account: {
-          igUserId: first.id,
-          username: first.username ?? null,
-          name: first.name ?? null,
-          profilePictureUrl: first.profile_picture_url ?? null,
+      for (const item of assignedData.data ?? []) {
+        if (!item?.id || discoveredMap.has(item.id)) continue;
+        discoveredMap.set(item.id, {
+          igUserId: item.id,
+          username: item.username ?? null,
+          name: item.name ?? null,
+          profilePictureUrl: item.profile_picture_url ?? null,
           pageId: null,
           pageName: null,
-        },
-        diagnostic: null,
-      };
+        });
+      }
+    } catch (err) {
+      diagnostics.push(
+        `/me/assigned_instagram_accounts falló: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
-  } catch (err) {
-    diagnostics.push(
-      `/me/assigned_instagram_accounts falló: ${err instanceof Error ? err.message : String(err)}`,
-    );
   }
 
+  const accounts = Array.from(discoveredMap.values());
   return {
-    account: null,
-    diagnostic: diagnostics.join(' | ') || null,
+    accounts,
+    diagnostic: accounts.length === 0 ? diagnostics.join(' | ') || null : null,
   };
 }
 

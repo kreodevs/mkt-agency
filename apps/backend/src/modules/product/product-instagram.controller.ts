@@ -19,6 +19,7 @@ import { TenantGuard } from '../../shared/guards/tenant.guard';
 import {
   ConnectProductInstagramManualDto,
   ProductInstagramStatusResponseDto,
+  SelectProductInstagramAccountDto,
   StartInstagramOAuthResponseDto,
   UpdateProductInstagramAppConfigDto,
 } from './dto/product-instagram.dto';
@@ -86,6 +87,15 @@ export class ProductInstagramController {
     @Body() body: ConnectProductInstagramManualDto,
   ): Promise<ProductInstagramStatusResponseDto> {
     return this.instagramService.connectManual(user.tenantId!, id, body);
+  }
+
+  @Post(':id/instagram/select-account')
+  selectAccount(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: SelectProductInstagramAccountDto,
+  ): Promise<ProductInstagramStatusResponseDto> {
+    return this.instagramService.selectAccount(user.tenantId!, id, body.igUserId);
   }
 
   @Post(':id/instagram/refresh-token')

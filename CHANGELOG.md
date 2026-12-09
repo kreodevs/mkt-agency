@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.6.4] — 2026-12-08
+
+### Added
+
+- **Selector de cuenta de Instagram por producto cuando el usuario administra múltiples cuentas**:
+  - Migración `1740000000052-AddInstagramAvailableAccounts` (`available_accounts JSONB`) y nuevo estado `pending_selection`.
+  - `discoverInstagramAccountsViaFacebook` devuelve todas las cuentas profesionales descubiertas en `/me/accounts` y `/me/assigned_instagram_accounts`.
+  - Cuando Meta devuelve 2 o más cuentas (por OAuth o token manual), el panel `ProductInstagramPanel.tsx` muestra un selector visual con avatar, `@usuario` y Página de Facebook vinculada para elegir qué cuenta asignar al producto mediante `POST /api/v1/products/:id/instagram/select-account`, además de un botón **Cambiar cuenta** para alternar entre las cuentas autorizadas.
+
 ## [0.6.3] — 2026-12-08
 
 ### Fixed

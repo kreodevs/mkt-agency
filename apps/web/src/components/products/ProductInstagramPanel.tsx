@@ -24,6 +24,7 @@ import {
   disconnectProductInstagram,
   getProductInstagramStatus,
   refreshProductInstagramToken,
+  selectProductInstagramAccount,
   startProductInstagramOAuth,
   updateProductInstagramAppConfig,
 } from '@/services/products';
@@ -73,6 +74,7 @@ export function ProductInstagramPanel({ productId }: ProductInstagramPanelProps)
   const [appSecret, setAppSecret] = useState('');
   const [loginConfigId, setLoginConfigId] = useState('');
   const [showManualForm, setShowManualForm] = useState(false);
+  const [showAccountSwitcher, setShowAccountSwitcher] = useState(false);
   const [manualToken, setManualToken] = useState('');
   const [manualIgUserId, setManualIgUserId] = useState('');
 
@@ -135,14 +137,34 @@ export function ProductInstagramPanel({ productId }: ProductInstagramPanelProps)
       setShowManualForm(false);
       invalidate();
       toast.success(
-        data.username
-          ? `Cuenta @${data.username} conectada correctamente`
-          : 'Cuenta de Instagram conectada correctamente',
+        data.status === 'pending_selection'
+          ? 'Token validado — selecciona qué cuenta de Instagram vincular a este producto'
+          : data.username
+            ? `Cuenta @${data.username} conectada correctamente`
+            : 'Cuenta de Instagram conectada correctamente',
       );
     },
     onError: (error) => {
       toast.error(
         error instanceof ApiError ? error.message : 'No se pudo conectar el token manual',
+      );
+    },
+  });
+
+  const selectAccountMutation = useMutation({
+    mutationFn: (igUserId: string) => selectProductInstagramAccount(productId, igUserId),
+    onSuccess: (updated) => {
+      setShowAccountSwitcher(false);
+      invalidate();
+      toast.success(
+        updated.username
+          ? `Cuenta @${updated.username} asignada a este producto`
+          : 'Cuenta de Instagram asignada a este producto',
+      );
+    },
+    onError: (error) => {
+      toast.error(
+        error instanceof ApiError ? error.message : 'No se pudo seleccionar la cuenta',
       );
     },
   });
@@ -212,6 +234,13 @@ export function ProductInstagramPanel({ productId }: ProductInstagramPanelProps)
         </StatusPill>
       );
     }
+    if (data.status === 'pending_selection') {
+      return (
+        <StatusPill status="warning" size="sm">
+          Seleccionar cuenta
+        </StatusPill>
+      );
+    }
     if (data.status === 'token_expired') {
       return (
         <StatusPill status="warning" size="sm">
@@ -265,6 +294,16 @@ export function ProductInstagramPanel({ productId }: ProductInstagramPanelProps)
             </Link>
             {data?.connected && (
               <>
+                {(data.availableAccounts?.length ?? 0) > 1 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setShowAccountSwitcher((prev) => !prev)}
+                  >
+                    {showAccountSwitcher ? 'Ocultar cuentas' : 'Cambiar cuenta'}
+                  </Button>
+                )}
                 <Button
                   type="button"
                   size="sm"
@@ -333,6 +372,70 @@ export function ProductInstagramPanel({ productId }: ProductInstagramPanelProps)
                 <span>Expira: {formatDate(data.tokenExpiresAt)}</span>
                 <span>Última publicación: {formatDate(data.lastPublishedAt)}</span>
               </div>
+            </div>
+          </div>
+        )}
+
+        {data &&
+          (data.status === 'pending_selection' ||
+            (showAccountSwitcher && (data.availableAccounts?.length ?? 0) > 1)) && (
+          <div className="space-y-3 rounded-[var(--radius-md)] border border-[var(--primary)]/35 bg-[var(--primary)]/5 p-4">
+            <div>
+              <h4 className="text-sm font-semibold text-[var(--foreground)]">
+                Elige la cuenta de Instagram para este producto
+              </h4>
+              <p className="mt-0.5 text-xs text-[var(--foreground-muted)]">
+                Se encontraron {data.availableAccounts.length} cuentas profesionales autorizadas.
+                Selecciona cuál corresponde a este producto:
+              </p>
+            </div>
+            <div className="space-y-2">
+              {data.availableAccounts.map((candidate) => {
+                const isCurrent = data.connected && data.igUserId === candidate.igUserId;
+                return (
+                  <div
+                    key={candidate.igUserId}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface)] p-3"
+                  >
+                    <div className="flex items-center gap-3">
+                      {candidate.profilePictureUrl ? (
+                        <img
+                          src={candidate.profilePictureUrl}
+                          alt={candidate.username ?? candidate.igUserId}
+                          className="h-10 w-10 rounded-full border border-[var(--border)] object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--primary)]/10 text-[var(--primary)]">
+                          <Instagram className="h-5 w-5" />
+                        </div>
+                      )}
+                      <div>
+                        <p className="text-sm font-semibold text-[var(--foreground)]">
+                          {candidate.username ? `@${candidate.username}` : candidate.igUserId}
+                        </p>
+                        <p className="text-xs text-[var(--foreground-muted)]">
+                          {[candidate.name, candidate.pageName ? `Página: ${candidate.pageName}` : null]
+                            .filter(Boolean)
+                            .join(' · ') || `ID: ${candidate.igUserId}`}
+                        </p>
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={isCurrent ? 'outline' : 'default'}
+                      disabled={isCurrent}
+                      loading={
+                        selectAccountMutation.isPending &&
+                        selectAccountMutation.variables === candidate.igUserId
+                      }
+                      onClick={() => selectAccountMutation.mutate(candidate.igUserId)}
+                    >
+                      {isCurrent ? 'Cuenta actual' : 'Usar esta cuenta'}
+                    </Button>
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}

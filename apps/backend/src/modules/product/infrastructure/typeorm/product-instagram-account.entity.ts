@@ -8,8 +8,22 @@ import {
 } from 'typeorm';
 
 export type InstagramConnectionMode = 'oauth' | 'manual';
-export type InstagramAccountStatus = 'disconnected' | 'connected' | 'token_expired' | 'error';
+export type InstagramAccountStatus =
+  | 'disconnected'
+  | 'pending_selection'
+  | 'connected'
+  | 'token_expired'
+  | 'error';
 export type InstagramAuthProvider = 'facebook_login' | 'unified_login' | 'instagram_login';
+
+export interface InstagramAccountCandidate {
+  igUserId: string;
+  username: string | null;
+  name: string | null;
+  profilePictureUrl: string | null;
+  pageId: string | null;
+  pageName: string | null;
+}
 
 @Entity({ name: 'product_instagram_accounts' })
 @Index(['tenantId', 'productId'], { unique: true })
@@ -40,6 +54,9 @@ export class ProductInstagramAccountEntity {
 
   @Column({ name: 'facebook_page_name', type: 'varchar', length: 255, nullable: true })
   facebookPageName!: string | null;
+
+  @Column({ name: 'available_accounts', type: 'jsonb', nullable: true })
+  availableAccounts!: InstagramAccountCandidate[] | null;
 
   @Column({ name: 'ig_user_id', type: 'varchar', length: 128, nullable: true })
   igUserId!: string | null;

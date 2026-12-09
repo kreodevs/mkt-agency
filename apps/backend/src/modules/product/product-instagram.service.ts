@@ -17,7 +17,7 @@ import {
 import {
   buildFacebookInstagramAuthorizeUrl,
   buildInstagramAuthorizeUrl,
-  discoverInstagramAccountViaFacebook,
+  discoverInstagramAccountsViaFacebook,
   exchangeFacebookCodeForToken,
   exchangeFacebookLongLivedToken,
   exchangeInstagramCodeForShortToken,
@@ -156,6 +156,9 @@ export class ProductInstagramService {
       loginConfigId: account?.loginConfigId ?? null,
       facebookPageId: account?.facebookPageId ?? null,
       facebookPageName: account?.facebookPageName ?? null,
+      availableAccounts: Array.isArray(account?.availableAccounts)
+        ? account.availableAccounts
+        : [],
       appId: account?.appId ?? null,
       hasAppSecret: Boolean(account?.appSecretEnc),
       appConfigured,
@@ -295,11 +298,18 @@ export class ProductInstagramService {
 
       if (provider === 'instagram_login') {
         await this.completeInstagramLoginOAuth(account, appSecret, redirectUri, cleanCode);
-      } else {
-        await this.completeFacebookOrUnifiedOAuth(account, appSecret, redirectUri, cleanCode);
+        return `${productUrl}?instagram=connected#instagram`;
       }
 
-      return `${productUrl}?instagram=connected#instagram`;
+      const outcome = await this.completeFacebookOrUnifiedOAuth(
+        account,
+        appSecret,
+        redirectUri,
+        cleanCode,
+      );
+      return outcome === 'pending_selection'
+        ? `${productUrl}?instagram=select#instagram`
+        : `${productUrl}?instagram=connected#instagram`;
     } catch (err) {
       const message = this.extractReadableError(err);
       this.logger.error(`Instagram OAuth callback error for product ${productId}: ${message}`);
@@ -386,7 +396,7 @@ export class ProductInstagramService {
     appSecret: string,
     redirectUri: string,
     code: string,
-  ): Promise<void> {
+  ): Promise<'connected' | 'pending_selection'> {
     const masterSecret = this.getMasterSecret();
     const tokenRes = await exchangeFacebookCodeForToken({
       appId: account.appId!,
@@ -424,9 +434,9 @@ export class ProductInstagramService {
       }
     }
 
-    const { account: discovered, diagnostic } =
-      await discoverInstagramAccountViaFacebook(finalAccessToken);
-    if (!discovered) {
+    const { accounts: discoveredAccounts, diagnostic } =
+      await discoverInstagramAccountsViaFacebook(finalAccessToken);
+    if (discoveredAccounts.length === 0) {
       throw new BadRequestException({
         error:
           diagnostic ??
@@ -435,21 +445,72 @@ export class ProductInstagramService {
       });
     }
 
-    account.igUserId = discovered.igUserId;
-    account.username = discovered.username;
-    account.name = discovered.name;
-    account.accountType = 'BUSINESS';
-    account.profilePictureUrl = discovered.profilePictureUrl;
-    account.facebookPageId = discovered.pageId;
-    account.facebookPageName = discovered.pageName;
     account.accessTokenEnc = encryptSecret(finalAccessToken, masterSecret);
     account.tokenExpiresAt = expiresAt;
     account.scopes = FACEBOOK_INSTAGRAM_DEFAULT_SCOPES.join(',');
     account.connectionMode = 'oauth';
+    account.availableAccounts = discoveredAccounts;
+    account.lastError = null;
+
+    if (discoveredAccounts.length === 1) {
+      const chosen = discoveredAccounts[0];
+      account.igUserId = chosen.igUserId;
+      account.username = chosen.username;
+      account.name = chosen.name;
+      account.accountType = 'BUSINESS';
+      account.profilePictureUrl = chosen.profilePictureUrl;
+      account.facebookPageId = chosen.pageId;
+      account.facebookPageName = chosen.pageName;
+      account.status = 'connected';
+      account.connectedAt = new Date();
+      await this.accounts.save(account);
+      return 'connected';
+    }
+
+    // Multiple Instagram accounts found — let the user pick which one belongs to this product
+    account.status = 'pending_selection';
+    await this.accounts.save(account);
+    return 'pending_selection';
+  }
+
+  async selectAccount(
+    tenantId: string,
+    productId: string,
+    igUserId: string,
+  ): Promise<ProductInstagramStatusResponseDto> {
+    await this.ensureOwnedProduct(tenantId, productId);
+    const account = await this.accounts.findOne({ where: { tenantId, productId } });
+    if (!account?.accessTokenEnc) {
+      throw new BadRequestException({
+        error: 'Primero autoriza tu cuenta con Meta antes de seleccionar un perfil de Instagram.',
+        code: 'INSTAGRAM_NOT_AUTHORIZED',
+      });
+    }
+
+    const candidates = Array.isArray(account.availableAccounts)
+      ? account.availableAccounts
+      : [];
+    const chosen = candidates.find((item) => item.igUserId === igUserId.trim());
+    if (!chosen) {
+      throw new BadRequestException({
+        error: 'La cuenta de Instagram seleccionada no está disponible en la autorización actual.',
+        code: 'INSTAGRAM_ACCOUNT_NOT_AVAILABLE',
+      });
+    }
+
+    account.igUserId = chosen.igUserId;
+    account.username = chosen.username;
+    account.name = chosen.name;
+    account.accountType = 'BUSINESS';
+    account.profilePictureUrl = chosen.profilePictureUrl;
+    account.facebookPageId = chosen.pageId;
+    account.facebookPageName = chosen.pageName;
     account.status = 'connected';
     account.lastError = null;
     account.connectedAt = new Date();
-    await this.accounts.save(account);
+
+    const saved = await this.accounts.save(account);
+    return this.toStatusResponse(productId, saved);
   }
 
   async connectManual(
@@ -500,9 +561,9 @@ export class ProductInstagramService {
           name = profile.name ?? null;
           profilePictureUrl = profile.profile_picture_url ?? null;
         } else {
-          const { account: discovered, diagnostic } =
-            await discoverInstagramAccountViaFacebook(token);
-          if (!discovered) {
+          const { accounts: discoveredAccounts, diagnostic } =
+            await discoverInstagramAccountsViaFacebook(token);
+          if (discoveredAccounts.length === 0) {
             throw new BadRequestException({
               error:
                 diagnostic ??
@@ -510,6 +571,20 @@ export class ProductInstagramService {
               code: 'INSTAGRAM_ACCOUNT_NOT_FOUND',
             });
           }
+          account.availableAccounts = discoveredAccounts;
+          if (discoveredAccounts.length > 1) {
+            account.authProvider =
+              resolvedProvider === 'instagram_login' ? 'facebook_login' : resolvedProvider;
+            account.accessTokenEnc = encryptSecret(token, this.getMasterSecret());
+            account.tokenExpiresAt = new Date(Date.now() + 60 * 24 * 60 * 60 * 1000);
+            account.scopes = FACEBOOK_INSTAGRAM_DEFAULT_SCOPES.join(',');
+            account.connectionMode = 'manual';
+            account.status = 'pending_selection';
+            account.lastError = null;
+            const saved = await this.accounts.save(account);
+            return this.toStatusResponse(productId, saved);
+          }
+          const discovered = discoveredAccounts[0];
           igUserId = discovered.igUserId;
           username = discovered.username;
           name = discovered.name;
@@ -644,6 +719,7 @@ export class ProductInstagramService {
     account.profilePictureUrl = null;
     account.facebookPageId = null;
     account.facebookPageName = null;
+    account.availableAccounts = null;
     account.accessTokenEnc = null;
     account.tokenExpiresAt = null;
     account.scopes = null;

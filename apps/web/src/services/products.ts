@@ -342,6 +342,16 @@ export async function connectProductInstagramManual(
   });
 }
 
+export async function selectProductInstagramAccount(
+  productId: string,
+  igUserId: string,
+): Promise<ProductInstagramStatus> {
+  return apiFetch<ProductInstagramStatus>(`/products/${productId}/instagram/select-account`, {
+    method: 'POST',
+    body: JSON.stringify({ igUserId }),
+  });
+}
+
 export async function refreshProductInstagramToken(
   productId: string,
 ): Promise<ProductInstagramStatus> {
